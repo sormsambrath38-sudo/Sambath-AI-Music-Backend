@@ -134,6 +134,18 @@ app.get("/health", (req, res) => {
   });
 });
 
+app.get("/api/v1/auth/check", requireAuth, (req, res) => {
+  res.json({
+    ok: true,
+    authenticated: true,
+    user: {
+      id: req.user.id,
+      email: req.user.email,
+      role: req.user.role,
+      credits: req.user.credits
+    }
+  });
+});
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
