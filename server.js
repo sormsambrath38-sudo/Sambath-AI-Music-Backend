@@ -1,4 +1,6 @@
+
 const express = require("express");
+const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
 app.use(express.json({ limit: "2mb" }));
@@ -7,12 +9,24 @@ const PORT = process.env.PORT || 3000;
 const ACE_URL = (process.env.ACE_STEP_API_URL || "").replace(/\/+$/, "");
 const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
 
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
+
+const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
+
+const supabase = supabaseReady
+  ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
+      }
+    })
+  : null;
+
 function aceHeaders() {
   return {
     "Content-Type": "application/json",
-    ...(ACE_KEY
-      ? { Authorization: `Bearer ${ACE_KEY}` }
-      : {})
+    ...(ACE_KEY ? { Authorization: `Bearer ${ACE_KEY}` } : {})
   };
 }
 
@@ -49,22 +63,81 @@ async function aceRequest(path, options = {}) {
   return data;
 }
 
+// Authentication middleware
+async function requireAuth(req, res, next) {
+  try {
+    if (!supabaseReady) {
+      return res.status(503).json({
+        ok: false,
+        error: "Supabase is not configured"
+      });
+    }
+
+    const authHeader = req.headers.authorization || "";
+    const token = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+
+    if (!token) {
+      return res.status(401).json({
+        ok: false,
+        error: "Login required"
+      });
+    }
+
+    const { data: authData, error: authError } =
+      await supabase.auth.getUser(token);
+
+    if (authError || !authData.user) {
+      return res.status(401).json({
+        ok: false,
+        error: "Invalid or expired login token"
+      });
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("id, email, role, credits")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+
+    if (profileError || !profile) {
+      return res.status(403).json({
+        ok: false,
+        error: "User profile not found"
+      });
+    }
+
+    req.user = {
+      id: authData.user.id,
+      email: authData.user.email,
+      role: profile.role,
+      credits: profile.credits
+    };
+
+    next();
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: "Authentication failed"
+    });
+  }
+}
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "Sambath AI Music Backend",
-    version: "2.1.0",
-    ace_step_configured: Boolean(ACE_URL)
+    version: "3.0.0",
+    ace_step_configured: Boolean(ACE_URL),
+    supabase_configured: supabaseReady
   });
 });
 
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
-      method: "GET",
-      headers: ACE_KEY
-        ? { Authorization: `Bearer ${ACE_KEY}` }
-        : {}
+      method: "GET"
     });
 
     res.json({
@@ -79,7 +152,8 @@ app.get("/api/v1/music/ace-health", async (req, res) => {
   }
 });
 
-app.post("/api/v1/music/generate", async (req, res) => {
+// Generate music - login required
+app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
     const {
       title = "",
@@ -91,17 +165,29 @@ app.post("/api/v1/music/generate", async (req, res) => {
       instrumental = false
     } = req.body || {};
 
-    if (!title.trim()) {
+    if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({
         ok: false,
         error: "title is required"
       });
     }
 
-    if (!lyrics.trim() && !instrumental) {
+    if (
+      typeof lyrics !== "string" ||
+      (!lyrics.trim() && !instrumental)
+    ) {
       return res.status(400).json({
         ok: false,
         error: "lyrics is required for vocal songs"
+      });
+    }
+
+    const bpm = Number(tempo);
+
+    if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) {
+      return res.status(400).json({
+        ok: false,
+        error: "tempo must be between 40 and 240"
       });
     }
 
@@ -117,7 +203,7 @@ app.post("/api/v1/music/generate", async (req, res) => {
       vocalDescription,
       "Khmer music",
       "clear singing voice",
-      `Tempo ${Number(tempo)} BPM`
+      `Tempo ${bpm} BPM`
     ].join(", ");
 
     const payload = {
@@ -128,7 +214,7 @@ app.post("/api/v1/music/generate", async (req, res) => {
       use_format: true,
       inference_steps: 8,
       audio_duration: 180,
-      bpm: Number(tempo),
+      bpm,
       model: "acestep-v15-turbo"
     };
 
@@ -143,13 +229,29 @@ app.post("/api/v1/music/generate", async (req, res) => {
       throw new Error("ACE-Step did not return a task ID");
     }
 
+    const { error: saveError } = await supabase
+      .from("music_jobs")
+      .insert({
+        task_id: task.task_id,
+        user_id: req.user.id,
+        title: title.trim(),
+        status: "queued"
+      });
+
+    if (saveError) {
+      console.error("Job record save failed:", saveError.message);
+      return res.status(500).json({
+        ok: false,
+        error: "Music job was created but its record could not be saved"
+      });
+    }
+
     res.status(202).json({
       ok: true,
       job_id: task.task_id,
       status: "queued",
-      title
+      title: title.trim()
     });
-
   } catch (error) {
     res.status(502).json({
       ok: false,
@@ -158,12 +260,27 @@ app.post("/api/v1/music/generate", async (req, res) => {
   }
 });
 
-app.get("/api/v1/music/jobs/:id", async (req, res) => {
+// Check job - owner only
+app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
   try {
+    const { data: savedJob, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id, title, status")
+      .eq("task_id", req.params.id)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !savedJob) {
+      return res.status(404).json({
+        ok: false,
+        error: "Job not found"
+      });
+    }
+
     const result = await aceRequest("/query_result", {
       method: "POST",
       body: JSON.stringify({
-        task_id_list: [req.params.id]
+        task_id_list: [savedJob.task_id]
       })
     });
 
@@ -172,7 +289,7 @@ app.get("/api/v1/music/jobs/:id", async (req, res) => {
     if (!task) {
       return res.status(404).json({
         ok: false,
-        error: "Job not found"
+        error: "Job not found in ACE-Step"
       });
     }
 
@@ -196,9 +313,16 @@ app.get("/api/v1/music/jobs/:id", async (req, res) => {
       status = "failed";
     }
 
+    await supabase
+      .from("music_jobs")
+      .update({ status })
+      .eq("task_id", savedJob.task_id)
+      .eq("user_id", req.user.id);
+
     res.json({
       ok: true,
       job_id: task.task_id,
+      title: savedJob.title,
       status,
       audio_url: audioFile
         ? `/api/v1/music/jobs/${encodeURIComponent(
@@ -206,7 +330,6 @@ app.get("/api/v1/music/jobs/:id", async (req, res) => {
           )}/audio?path=${encodeURIComponent(audioFile)}`
         : null
     });
-
   } catch (error) {
     res.status(502).json({
       ok: false,
@@ -215,8 +338,23 @@ app.get("/api/v1/music/jobs/:id", async (req, res) => {
   }
 });
 
-app.get("/api/v1/music/jobs/:id/audio", async (req, res) => {
+// Download audio - owner only
+app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
+    const { data: savedJob, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", req.params.id)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !savedJob) {
+      return res.status(404).json({
+        ok: false,
+        error: "Job not found"
+      });
+    }
+
     const audioPath = req.query.path;
 
     if (
@@ -257,7 +395,6 @@ app.get("/api/v1/music/jobs/:id/audio", async (req, res) => {
 
     const audio = Buffer.from(await response.arrayBuffer());
     res.send(audio);
-
   } catch (error) {
     res.status(502).json({
       ok: false,
@@ -268,6 +405,6 @@ app.get("/api/v1/music/jobs/:id/audio", async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Sambath AI Music Backend 2.1.0 running on port ${PORT}`
+    `Sambath AI Music Backend 3.0.0 running on port ${PORT}`
   );
 });
