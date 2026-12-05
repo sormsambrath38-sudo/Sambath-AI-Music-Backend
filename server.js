@@ -123,6 +123,7 @@ app.post("/api/v1/music/generate", async (req, res) => {
     const payload = {
       prompt,
       lyrics: instrumental ? "" : lyrics,
+      vocal_language: "unknown",
       thinking: true,
       use_format: true,
       inference_steps: 8,
