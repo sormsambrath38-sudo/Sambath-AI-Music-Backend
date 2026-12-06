@@ -237,6 +237,42 @@ app.get(
     }
   }
 );
+
+// Admin — List all users
+app.get(
+  "/api/v1/admin/users",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const { data: users, error } = await supabase
+        .from("profiles")
+        .select("id, email, role, credits")
+        .order("email", { ascending: true });
+
+      if (error) {
+        console.error("Admin users error:", error.message);
+        return res.status(500).json({
+          ok: false,
+          error: "Could not load user list"
+        });
+      }
+
+      res.json({
+        ok: true,
+        total_users: users.length,
+        users: users
+      });
+    } catch (error) {
+      console.error("Admin users request error:", error.message);
+      res.status(500).json({
+        ok: false,
+        error: "Admin users request failed"
+      });
+    }
+  }
+);
+
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
