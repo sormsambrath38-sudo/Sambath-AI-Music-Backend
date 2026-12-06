@@ -145,6 +145,17 @@ async function requireAuth(req, res, next) {
   }
 }
 
+// Admin authorization middleware
+function requireAdmin(req, res, next) {
+  if (String(req.user?.role || "").toLowerCase() !== "admin") {
+    return res.status(403).json({
+      ok: false,
+      error: "Admin access required"
+    });
+  }
+
+  next();
+}
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
