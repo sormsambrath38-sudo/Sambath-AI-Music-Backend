@@ -122,10 +122,11 @@ async function requireAuth(req, res, next) {
       .maybeSingle();
 
     if (profileError || !profile) {
-      return res.status(403).json({
-        ok: false,
-        error: "User profile not found"
-      });
+  console.error("Profile lookup error:", profileError?.message || "Profile not found");
+  return res.status(403).json({
+    ok: false,
+    error: "User profile not found"
+  });
     }
 
     req.user = {
