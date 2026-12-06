@@ -273,6 +273,82 @@ app.get(
   }
 );
 
+ // Admin — Update user credits
+app.patch(
+  "/api/v1/admin/users/:userId/credits",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const { userId } = req.params;
+      const { amount, action } = req.body || {};
+
+      if (
+        typeof amount !== "number" ||
+        !Number.isSafeInteger(amount) ||
+        amount <= 0 ||
+        !["add", "subtract"].includes(action)
+      ) {
+        return res.status(400).json({
+          ok: false,
+          error: "Invalid credit amount or action"
+        });
+      }
+
+      const { data: profile, error: findError } = await supabase
+        .from("profiles")
+        .select("id, email, credits")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (findError || !profile) {
+        return res.status(404).json({
+          ok: false,
+          error: "User profile not found"
+        });
+      }
+
+      const currentCredits = Number(profile.credits) || 0;
+      const newCredits = action === "add"
+        ? currentCredits + amount
+        : currentCredits - amount;
+
+      if (!Number.isSafeInteger(newCredits) || newCredits < 0) {
+        return res.status(400).json({
+          ok: false,
+          error: "Insufficient credits or invalid total"
+        });
+      }
+
+      const { data: updatedProfile, error: updateError } = await supabase
+        .from("profiles")
+        .update({ credits: newCredits })
+        .eq("id", userId)
+        .select("id, email, role, credits")
+        .single();
+
+      if (updateError) {
+        console.error("Admin credit update error:", updateError.message);
+        return res.status(500).json({
+          ok: false,
+          error: "Could not update user credits"
+        });
+      }
+
+      res.json({
+        ok: true,
+        message: "User credits updated successfully",
+        user: updatedProfile
+      });
+    } catch (error) {
+      console.error("Admin credit request error:", error.message);
+      res.status(500).json({
+        ok: false,
+        error: "Admin credit update failed"
+      });
+    }
+  }
+);
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
