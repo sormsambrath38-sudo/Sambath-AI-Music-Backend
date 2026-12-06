@@ -178,6 +178,65 @@ app.get("/api/v1/auth/check", requireAuth, (req, res) => {
     }
   });
 });
+// Admin Dashboard Overview API
+app.get(
+  "/api/v1/admin/overview",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const { data: profiles, error: profilesError } =
+        await supabase
+          .from("profiles")
+          .select("credits");
+
+      if (profilesError) {
+        console.error("Admin profiles error:", profilesError.message);
+        return res.status(500).json({
+          ok: false,
+          error: "Could not load user statistics"
+        });
+      }
+
+      const { count: totalJobs, error: jobsError } =
+        await supabase
+          .from("music_jobs")
+          .select("task_id", {
+            count: "exact",
+            head: true
+          });
+
+      if (jobsError) {
+        console.error("Admin jobs error:", jobsError.message);
+        return res.status(500).json({
+          ok: false,
+          error: "Could not load music statistics"
+        });
+      }
+
+      const totalUsers = profiles.length;
+      const totalCredits = profiles.reduce(
+        (sum, profile) => sum + (Number(profile.credits) || 0),
+        0
+      );
+
+      res.json({
+        ok: true,
+        overview: {
+          total_users: totalUsers,
+          total_songs: totalJobs || 0,
+          total_credits: totalCredits
+        }
+      });
+    } catch (error) {
+      console.error("Admin overview error:", error.message);
+      res.status(500).json({
+        ok: false,
+        error: "Admin dashboard request failed"
+      });
+    }
+  }
+);
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
