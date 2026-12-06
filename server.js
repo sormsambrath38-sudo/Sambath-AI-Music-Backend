@@ -371,6 +371,36 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
   }
 });
 
+// List user's music jobs
+app.get("/api/v1/music/jobs", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("music_jobs")
+      .select("task_id, title, status, created_at")
+      .eq("user_id", req.user.id)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Music jobs list error:", error);
+      return res.status(500).json({
+        ok: false,
+        error: "Could not load music jobs"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      jobs: data || []
+    });
+  } catch (error) {
+    console.error("Music jobs list failed:", error);
+    return res.status(500).json({
+      ok: false,
+      error: error.message
+    });
+  }
+});
+
 // Download audio - owner only
 app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
