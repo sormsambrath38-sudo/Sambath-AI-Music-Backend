@@ -412,7 +412,13 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       female: "solo female lead vocal",
       duet: "male and female duet vocals"
     }[vocal] || "solo male lead vocal";
-
+    
+    if (typeof song_description !== "string") {
+  return res.status(400).json({
+    ok: false,
+    error: "song_description must be a string"
+  });
+}
     const prompt = [
   music_style,
   song_description.trim(),
