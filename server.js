@@ -373,6 +373,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     const {
       title = "",
       lyrics = "",
+      song_description = "",
       vocal = "male",
       mood = "emotional",
       music_style = "Khmer Emotional Pop",
@@ -413,13 +414,14 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     }[vocal] || "solo male lead vocal";
 
     const prompt = [
-      music_style,
-      `${mood} emotional mood`,
-      vocalDescription,
-      "Khmer music",
-      "clear singing voice",
-      `Tempo ${bpm} BPM`
-    ].join(", ");
+  music_style,
+  song_description.trim(),
+  `${mood} emotional mood`,
+  vocalDescription,
+  "Khmer music",
+  "clear singing voice",
+  `Tempo ${bpm} BPM`
+].filter(Boolean).join(", ");
 
     const payload = {
       prompt,
