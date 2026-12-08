@@ -1,7 +1,6 @@
 
 const express = require("express");
 const { createClient } = require("@supabase/supabase-js");
-const { randomUUID } = require("crypto");
 
 const app = express();
 
@@ -14,7 +13,7 @@ app.use((req, res, next) => {
   );
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Origin, X-Requested-With, Content-Type, Accept, Authorization"
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, Idempotency-Key"
   );
 
   if (req.method === "OPTIONS") {
@@ -297,7 +296,17 @@ app.patch(
         });
       }
 
-      const operationId = randomUUID();
+      const operationId = req.get("Idempotency-Key");
+
+      const uuidPattern =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+      if (!operationId || !uuidPattern.test(operationId)) {
+        return res.status(400).json({
+          ok: false,
+          error: "Valid Idempotency-Key is required"
+        });
+      }
 
       const { data: result, error: rpcError } = await supabase.rpc(
         "admin_adjust_credits",
