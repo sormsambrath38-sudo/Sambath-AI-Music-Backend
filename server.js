@@ -274,7 +274,7 @@ app.get(
   }
 );
 
- // Admin — Update user credits
+// Admin — Update user credits using atomic RPC
 app.patch(
   "/api/v1/admin/users/:userId/credits",
   requireAuth,
@@ -288,6 +288,7 @@ app.patch(
         typeof amount !== "number" ||
         !Number.isSafeInteger(amount) ||
         amount <= 0 ||
+        amount > 2147483647 ||
         !["add", "subtract"].includes(action)
       ) {
         return res.status(400).json({
@@ -296,60 +297,78 @@ app.patch(
         });
       }
 
-      const { data: profile, error: findError } = await supabase
-        .from("profiles")
-        .select("id, email, credits")
-        .eq("id", userId)
-        .maybeSingle();
+      const operationId = randomUUID();
 
-      if (findError || !profile) {
-        return res.status(404).json({
-          ok: false,
-          error: "User profile not found"
-        });
-      }
+      const { data: result, error: rpcError } = await supabase.rpc(
+        "admin_adjust_credits",
+        {
+          p_user_id: userId,
+          p_amount: amount,
+          p_action: action,
+          p_operation_id: operationId
+        }
+      );
 
-      const currentCredits = Number(profile.credits) || 0;
-      const newCredits = action === "add"
-        ? currentCredits + amount
-        : currentCredits - amount;
+      if (rpcError) {
+        console.error("Admin credit RPC error:", rpcError.message);
 
-      if (!Number.isSafeInteger(newCredits) || newCredits < 0) {
-        return res.status(400).json({
-          ok: false,
-          error: "Insufficient credits or invalid total"
-        });
-      }
+        const message = rpcError.message || "";
 
-      const { data: updatedProfile, error: updateError } = await supabase
-        .from("profiles")
-        .update({ credits: newCredits })
-        .eq("id", userId)
-        .select("id, email, role, credits")
-        .single();
+        if (message.includes("User profile not found")) {
+          return res.status(404).json({
+            ok: false,
+            error: "User profile not found"
+          });
+        }
 
-      if (updateError) {
-        console.error("Admin credit update error:", updateError.message);
+        if (message.includes("Insufficient credits")) {
+          return res.status(400).json({
+            ok: false,
+            error: "Insufficient credits"
+          });
+        }
+
         return res.status(500).json({
           ok: false,
           error: "Could not update user credits"
         });
       }
 
-      res.json({
+      const { data: updatedProfile, error: profileError } = await supabase
+        .from("profiles")
+        .select("id, email, role, credits")
+        .eq("id", userId)
+        .single();
+
+      if (profileError || !updatedProfile) {
+        console.error(
+          "Admin credit profile fetch error:",
+          profileError?.message
+        );
+
+        return res.status(500).json({
+          ok: false,
+          error: "Credits updated, but could not load updated profile"
+        });
+      }
+
+      return res.json({
         ok: true,
         message: "User credits updated successfully",
+        duplicate: result?.duplicate === true,
         user: updatedProfile
       });
     } catch (error) {
       console.error("Admin credit request error:", error.message);
-      res.status(500).json({
+
+      return res.status(500).json({
         ok: false,
         error: "Admin credit update failed"
       });
     }
   }
 );
+
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
