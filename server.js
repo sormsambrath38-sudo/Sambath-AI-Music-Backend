@@ -528,6 +528,7 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         error: "Job not found"
       });
     }
+    console.log("[MP3 DIAG] Job check request received");
 
     const result = await aceRequest("/query_result", {
       method: "POST",
@@ -538,49 +539,60 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
 
     const task = (result.data || [])[0];
 
+console.log("[MP3 DIAG] ACE response:", {
+  hasData: Array.isArray(result.data),
+  taskFound: Boolean(task),
+  taskStatus: task?.status,
+  resultType: typeof task?.result,
+  resultIsArray: Array.isArray(task?.result)
+});
+
     if (!task) {
-      return res.status(404).json({
-        ok: false,
-        error: "Job not found in ACE-Step"
-      });
-    }
+  return res.status(404).json({
+    ok: false,
+    error: "Job not found in ACE-Step"
+  });
+}
 
-    let files = [];
+let files = [];
 
-    if (task.result) {
-      try {
-        files = JSON.parse(task.result);
-      } catch {
-        files = [];
-      }
-    }
+if (task.result) {
+  try {
+    files = JSON.parse(task.result);
+  } catch (parseError) {
+    console.error("[MP3 DIAG] Result JSON parse failed:", parseError.message);
+    files = [];
+  }
+}
 
-    const audioFile = files[0]?.file || null;
+const audioFile = files[0]?.file || null;
+console.log("[MP3 DIAG] Audio file found:", Boolean(audioFile));
 
-    let status = "processing";
+let status = "processing";
 
-    if (task.status === 1) {
-      status = "completed";
-    } else if (task.status === 2) {
-      status = "failed";
-    }
+if (task.status === 1) {
+  status = "completed";
+} else if (task.status === 2) {
+  status = "failed";
+}
 
-    await supabase
-      .from("music_jobs")
-      .update({ status })
-      .eq("task_id", savedJob.task_id)
-      .eq("user_id", req.user.id);
+await supabase
+  .from("music_jobs")
+  .update({ status })
+  .eq("task_id", savedJob.task_id)
+  .eq("user_id", req.user.id);
 
-    res.json({
-      ok: true,
-      job_id: task.task_id,
-      title: savedJob.title,
-      status,
-      audio_url: audioFile
-        ? `/api/v1/music/jobs/${encodeURIComponent(
-            task.task_id
-          )}/audio?path=${encodeURIComponent(audioFile)}`
-        : null
+res.json({
+  ok: true,
+  job_id: task.task_id,
+  title: savedJob.title,
+  status,
+  audio_url: audioFile
+    ? `/api/v1/music/jobs/${encodeURIComponent(
+        task.task_id
+      )}/audio?path=${encodeURIComponent(audioFile)}`
+    : null
+});
     });
   } catch (error) {
     res.status(502).json({
