@@ -55,6 +55,8 @@ async function aceRequest(path, options = {}) {
     throw new Error("ACE_STEP_API_URL is not configured");
   }
 
+  console.log("[MP3 DIAG] ACE fetch started:", path);
+
   const response = await fetch(`${ACE_URL}${path}`, {
     ...options,
     headers: {
@@ -63,12 +65,17 @@ async function aceRequest(path, options = {}) {
     }
   });
 
+  console.log("[MP3 DIAG] ACE HTTP response:", response.status);
+
   const text = await response.text();
+
+  console.log("[MP3 DIAG] ACE response body length:", text.length);
 
   let data;
   try {
     data = JSON.parse(text);
-  } catch {
+  } catch (parseError) {
+    console.error("[MP3 DIAG] ACE JSON parse failed:", parseError.message);
     throw new Error(`ACE-Step returned invalid JSON (${response.status})`);
   }
 
@@ -80,8 +87,11 @@ async function aceRequest(path, options = {}) {
     );
   }
 
+  console.log("[MP3 DIAG] ACE request completed successfully");
+
   return data;
 }
+
 
 // Authentication middleware
 async function requireAuth(req, res, next) {
@@ -596,6 +606,8 @@ res.json({
     : null
 });
   } catch (error) {
+    console.error("[MP3 DIAG] Check job failed:", error.message);
+
     res.status(502).json({
       ok: false,
       error: error.message
@@ -690,7 +702,7 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
 
     const audio = Buffer.from(await response.arrayBuffer());
     res.send(audio);
-  } catch (error) {
+     } catch (error) {
     res.status(502).json({
       ok: false,
       error: error.message
