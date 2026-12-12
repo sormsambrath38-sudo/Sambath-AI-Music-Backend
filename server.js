@@ -550,6 +550,13 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
     });
 
     const task = (result.data || [])[0];
+    console.log("[MP3 DIAG] Task ID comparison:", {
+  requestedTaskId: savedJob.task_id,
+  returnedTaskId: task?.task_id,
+  taskIdMatches: task?.task_id === savedJob.task_id,
+  taskStatus: task?.status,
+  resultLength: task?.result?.length
+});
 
 console.log("[MP3 DIAG] ACE response:", {
   hasData: Array.isArray(result.data),
