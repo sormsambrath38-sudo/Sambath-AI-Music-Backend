@@ -593,7 +593,6 @@ res.json({
       )}/audio?path=${encodeURIComponent(audioFile)}`
     : null
 });
-    });
   } catch (error) {
     res.status(502).json({
       ok: false,
