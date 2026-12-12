@@ -567,18 +567,44 @@ console.log("[MP3 DIAG] ACE response:", {
 }
 
 let files = [];
+let parsedResult = null;
 
 if (task.result) {
   try {
-    files = JSON.parse(task.result);
+    parsedResult =
+      typeof task.result === "string"
+        ? JSON.parse(task.result)
+        : task.result;
+
+    files = Array.isArray(parsedResult) ? parsedResult : [];
   } catch (parseError) {
-    console.error("[MP3 DIAG] Result JSON parse failed:", parseError.message);
+    console.error(
+      "[MP3 DIAG] Result JSON parse failed:",
+      parseError.message
+    );
     files = [];
   }
 }
 
+console.log("[MP3 DIAG] Result structure:", {
+  parsedType: typeof parsedResult,
+  isArray: Array.isArray(parsedResult),
+  objectKeys:
+    parsedResult && typeof parsedResult === "object"
+      ? Object.keys(parsedResult)
+      : [],
+  firstItemKeys:
+    Array.isArray(parsedResult) &&
+    parsedResult[0] &&
+    typeof parsedResult[0] === "object"
+      ? Object.keys(parsedResult[0])
+      : []
+});
+
 const audioFile = files[0]?.file || null;
+
 console.log("[MP3 DIAG] Audio file found:", Boolean(audioFile));
+    
 
 let status = "processing";
 
