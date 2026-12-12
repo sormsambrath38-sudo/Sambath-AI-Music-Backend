@@ -529,6 +529,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
     console.log("[MP3 DIAG] Job check request received");
+    
+    console.log("[MP3 DIAG] Calling ACE-Step query_result");
 
     const result = await aceRequest("/query_result", {
       method: "POST",
