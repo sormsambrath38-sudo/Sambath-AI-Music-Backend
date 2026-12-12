@@ -91,7 +91,164 @@ async function aceRequest(path, options = {}) {
 
   return data;
 }
+async function saveAudioToStorage(taskId, userId, audioFile) {
+  if (!supabaseReady || !supabase) {
+    throw new Error("Supabase is not configured");
+  }
 
+  if (!ACE_URL) {
+    throw new Error("ACE-Step URL is not configured");
+  }
+
+  if (
+    typeof audioFile !== "string" ||
+    !audioFile.startsWith("/v1/audio?path=")
+  ) {
+    throw new Error("Invalid audio file path");
+  }
+
+  const bucketName = "music-audio";
+
+  const { data: existingAsset, error: existingError } =
+    await supabase
+      .from("music_assets")
+      .select("*")
+      .eq("task_id", taskId)
+      .maybeSingle();
+
+  if (existingError) {
+    throw new Error(existingError.message);
+  }
+
+  if (existingAsset) {
+    if (existingAsset.user_id !== userId) {
+      throw new Error("Audio ownership mismatch");
+    }
+
+    return existingAsset;
+  }
+
+  const response = await fetch(`${ACE_URL}${audioFile}`, {
+    headers: ACE_KEY
+      ? { Authorization: `Bearer ${ACE_KEY}` }
+      : {}
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `ACE-Step audio download failed: ${response.status}`
+    );
+  }
+
+  const contentType = (
+    response.headers.get("content-type") || ""
+  )
+    .split(";")[0]
+    .toLowerCase();
+
+  if (
+    !contentType.startsWith("audio/") &&
+    contentType !== "application/octet-stream"
+  ) {
+    throw new Error("Downloaded file is not a valid audio file");
+  }
+
+  const maxSize = 50 * 1024 * 1024;
+  const contentLength = Number(
+    response.headers.get("content-length") || 0
+  );
+
+  if (contentLength > maxSize) {
+    throw new Error("Audio file exceeds 50 MB");
+  }
+
+  const audioBuffer = Buffer.from(
+    await response.arrayBuffer()
+  );
+
+  if (!audioBuffer.length || audioBuffer.length > maxSize) {
+    throw new Error("Invalid audio file size");
+  }
+    const fileSignature = audioBuffer
+    .subarray(0, 12)
+    .toString("hex");
+
+  const fileHeader = audioBuffer
+    .subarray(0, 12)
+    .toString("ascii");
+
+  console.log("[AUDIO FORMAT DIAGNOSTIC]", {
+    contentType,
+    contentLength: audioBuffer.length,
+    fileSignature,
+    fileHeader
+  });
+
+  const mimeType =
+    contentType === "application/octet-stream"
+      ? "audio/mpeg"
+      : contentType;
+
+  const extension =
+    mimeType === "audio/mpeg" ? "mp3" : "audio";
+
+  const safeTaskId = Buffer.from(
+    taskId,
+    "utf8"
+  ).toString("hex");
+
+  const objectPath =
+    `${userId}/${safeTaskId}.${extension}`;
+
+  const { error: uploadError } = await supabase
+    .storage
+    .from(bucketName)
+    .upload(objectPath, audioBuffer, {
+      contentType: mimeType,
+      upsert: true
+    });
+
+  if (uploadError) {
+    throw new Error(
+      `Storage upload failed: ${uploadError.message}`
+    );
+  }
+
+  const { data: asset, error: insertError } =
+    await supabase
+      .from("music_assets")
+      .insert({
+        task_id: taskId,
+        user_id: userId,
+        bucket_name: bucketName,
+        object_path: objectPath,
+        mime_type: mimeType,
+        file_size: audioBuffer.length
+      })
+      .select("*")
+      .single();
+
+  if (insertError) {
+    const { data: existingAfterInsert } = await supabase
+      .from("music_assets")
+      .select("*")
+      .eq("task_id", taskId)
+      .maybeSingle();
+
+    if (
+      existingAfterInsert &&
+      existingAfterInsert.user_id === userId
+    ) {
+      return existingAfterInsert;
+    }
+
+    throw new Error(
+      `Could not save audio metadata: ${insertError.message}`
+    );
+  }
+
+  return asset;
+}
 
 // Authentication middleware
 async function requireAuth(req, res, next) {
@@ -611,16 +768,28 @@ console.log("[MP3 DIAG] Result structure:", {
 const audioFile = files[0]?.file || null;
 
 console.log("[MP3 DIAG] Audio file found:", Boolean(audioFile));
-    
 
+let savedAudio = null;
+
+if (task.status === 1 && audioFile) {
+  savedAudio = await saveAudioToStorage(
+    savedJob.task_id,
+    req.user.id,
+    audioFile
+  );
+
+  console.log("[MP3 DIAG] Audio saved to Supabase Storage:", {
+    taskId: savedJob.task_id,
+    fileSize: savedAudio.file_size
+  });
+}
 let status = "processing";
 
-if (task.status === 1) {
+if (task.status === 1 && savedAudio) {
   status = "completed";
 } else if (task.status === 2) {
   status = "failed";
 }
-
 await supabase
   .from("music_jobs")
   .update({ status })
@@ -632,11 +801,11 @@ res.json({
   job_id: task.task_id,
   title: savedJob.title,
   status,
-  audio_url: audioFile
-    ? `/api/v1/music/jobs/${encodeURIComponent(
-        task.task_id
-      )}/audio?path=${encodeURIComponent(audioFile)}`
-    : null
+  audio_url: savedAudio
+  ? `/api/v1/music/jobs/${encodeURIComponent(
+      savedJob.task_id
+    )}/audio`
+  : null
 });
   } catch (error) {
     console.error("[MP3 DIAG] Check job failed:", error.message);
@@ -681,62 +850,65 @@ app.get("/api/v1/music/jobs", requireAuth, async (req, res) => {
 // Download audio - owner only
 app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
-    const { data: savedJob, error: jobError } = await supabase
-      .from("music_jobs")
-      .select("task_id")
+    const { data: asset, error: assetError } = await supabase
+      .from("music_assets")
+      .select("task_id, user_id, bucket_name, object_path, mime_type")
       .eq("task_id", req.params.id)
       .eq("user_id", req.user.id)
       .maybeSingle();
 
-    if (jobError || !savedJob) {
+    if (assetError || !asset) {
       return res.status(404).json({
         ok: false,
-        error: "Job not found"
+        error: "Saved audio not found"
       });
     }
 
-    const audioPath = req.query.path;
+    const { data: audioBlob, error: downloadError } =
+      await supabase.storage
+        .from(asset.bucket_name)
+        .download(asset.object_path);
 
-    if (
-      typeof audioPath !== "string" ||
-      !audioPath.startsWith("/v1/audio?path=")
-    ) {
-      return res.status(400).json({
-        ok: false,
-        error: "Invalid audio path"
-      });
-    }
+    if (downloadError || !audioBlob) {
+      console.error(
+        "[MP3 DIAG] Storage download failed:",
+        downloadError?.message
+      );
 
-    if (!ACE_URL) {
-      return res.status(500).json({
-        ok: false,
-        error: "ACE_STEP_API_URL is not configured"
-      });
-    }
-
-    const response = await fetch(`${ACE_URL}${audioPath}`, {
-      headers: ACE_KEY
-        ? { Authorization: `Bearer ${ACE_KEY}` }
-        : {}
-    });
-
-    if (!response.ok) {
       return res.status(502).json({
         ok: false,
-        error: "ACE-Step audio download failed"
+        error: "Could not download saved audio"
       });
     }
 
-    res.setHeader("Content-Type", "audio/mpeg");
+    const audioBuffer = Buffer.from(
+      await audioBlob.arrayBuffer()
+    );
+
+    res.setHeader(
+      "Content-Type",
+      asset.mime_type || "audio/mpeg"
+    );
+
     res.setHeader(
       "Content-Disposition",
       'attachment; filename="sambath-ai-music.mp3"'
     );
 
-    const audio = Buffer.from(await response.arrayBuffer());
-    res.send(audio);
-     } catch (error) {
-    res.status(502).json({
+    res.setHeader(
+      "Content-Length",
+      audioBuffer.length
+    );
+
+    return res.send(audioBuffer);
+
+  } catch (error) {
+    console.error(
+      "[MP3 DIAG] Download failed:",
+      error.message
+    );
+
+    return res.status(502).json({
       ok: false,
       error: error.message
     });
