@@ -91,6 +91,7 @@ async function aceRequest(path, options = {}) {
 
   return data;
 }
+
 async function saveAudioToStorage(taskId, userId, audioFile) {
   if (!supabaseReady || !supabase) {
     throw new Error("Supabase is not configured");
@@ -154,6 +155,7 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   }
 
   const maxSize = 50 * 1024 * 1024;
+
   const contentLength = Number(
     response.headers.get("content-length") || 0
   );
@@ -169,7 +171,41 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   if (!audioBuffer.length || audioBuffer.length > maxSize) {
     throw new Error("Invalid audio file size");
   }
-    const fileSignature = audioBuffer
+
+  // Detect actual audio format from file signature.
+  let mimeType = null;
+  let extension = null;
+
+  const isWav =
+    audioBuffer.length >= 12 &&
+    audioBuffer.toString("ascii", 0, 4) === "RIFF" &&
+    audioBuffer.toString("ascii", 8, 12) === "WAVE";
+
+  const hasId3 =
+    audioBuffer.length >= 3 &&
+    audioBuffer.toString("ascii", 0, 3) === "ID3";
+
+  const hasMp3Frame =
+    audioBuffer.length >= 4 &&
+    audioBuffer[0] === 0xFF &&
+    (audioBuffer[1] & 0xE0) === 0xE0 &&
+    ((audioBuffer[1] >> 1) & 0x03) !== 0 &&
+    ((audioBuffer[2] >> 4) & 0x0F) !== 0x0F &&
+    ((audioBuffer[2] >> 2) & 0x03) !== 0x03;
+
+  if (isWav) {
+    mimeType = "audio/wav";
+    extension = "wav";
+  } else if (hasId3 || hasMp3Frame) {
+    mimeType = "audio/mpeg";
+    extension = "mp3";
+  } else {
+    throw new Error(
+      "Unsupported or unrecognized audio format"
+    );
+  }
+
+  const fileSignature = audioBuffer
     .subarray(0, 12)
     .toString("hex");
 
@@ -178,19 +214,13 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
     .toString("ascii");
 
   console.log("[AUDIO FORMAT DIAGNOSTIC]", {
-    contentType,
-    contentLength: audioBuffer.length,
+    responseContentType: contentType,
+    detectedMimeType: mimeType,
+    detectedExtension: extension,
+    fileSize: audioBuffer.length,
     fileSignature,
     fileHeader
   });
-
-  const mimeType =
-    contentType === "application/octet-stream"
-      ? "audio/mpeg"
-      : contentType;
-
-  const extension =
-    mimeType === "audio/mpeg" ? "mp3" : "audio";
 
   const safeTaskId = Buffer.from(
     taskId,
@@ -682,11 +712,15 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
 // Check job - owner only
 app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
   try {
+    const taskId = req.params.id;
+    const userId = req.user.id;
+
+    // 1. Find the user's job
     const { data: savedJob, error: jobError } = await supabase
       .from("music_jobs")
       .select("task_id, title, status")
-      .eq("task_id", req.params.id)
-      .eq("user_id", req.user.id)
+      .eq("task_id", taskId)
+      .eq("user_id", userId)
       .maybeSingle();
 
     if (jobError || !savedJob) {
@@ -695,9 +729,50 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         error: "Job not found"
       });
     }
-    console.log("[MP3 DIAG] Job check request received");
-    
-    console.log("[MP3 DIAG] Calling ACE-Step query_result");
+
+    // 2. Check whether audio is already saved
+    const { data: existingAsset, error: assetError } = await supabase
+      .from("music_assets")
+      .select("task_id, user_id, bucket_name, object_path, mime_type, file_size")
+      .eq("task_id", savedJob.task_id)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (assetError) {
+      console.error("[MP3 DIAG] Asset lookup failed:", assetError.message);
+
+      return res.status(500).json({
+        ok: false,
+        error: "Could not check saved audio"
+      });
+    }
+
+    // 3. If audio already exists, return its download route
+    if (existingAsset) {
+      console.log("[MP3 DIAG] Existing saved audio found:", {
+        taskId: savedJob.task_id,
+        fileSize: existingAsset.file_size
+      });
+
+      await supabase
+        .from("music_jobs")
+        .update({ status: "completed" })
+        .eq("task_id", savedJob.task_id)
+        .eq("user_id", userId);
+
+      return res.json({
+        ok: true,
+        job_id: savedJob.task_id,
+        title: savedJob.title,
+        status: "completed",
+        audio_url: `/api/v1/music/jobs/${encodeURIComponent(
+          savedJob.task_id
+        )}/audio`
+      });
+    }
+
+    // 4. No saved audio: check ACE-Step
+    console.log("[MP3 DIAG] No saved audio. Checking ACE-Step.");
 
     const result = await aceRequest("/query_result", {
       method: "POST",
@@ -707,112 +782,80 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
     });
 
     const task = (result.data || [])[0];
-    console.log("[MP3 DIAG] Task ID comparison:", {
-  requestedTaskId: savedJob.task_id,
-  returnedTaskId: task?.task_id,
-  taskIdMatches: task?.task_id === savedJob.task_id,
-  taskStatus: task?.status,
-  resultLength: task?.result?.length
-});
-
-console.log("[MP3 DIAG] ACE response:", {
-  hasData: Array.isArray(result.data),
-  taskFound: Boolean(task),
-  taskStatus: task?.status,
-  resultType: typeof task?.result,
-  resultIsArray: Array.isArray(task?.result)
-});
 
     if (!task) {
-  return res.status(404).json({
-    ok: false,
-    error: "Job not found in ACE-Step"
-  });
-}
+      return res.status(404).json({
+        ok: false,
+        error: "Job not found in ACE-Step"
+      });
+    }
 
-let files = [];
-let parsedResult = null;
+    // 5. Parse ACE-Step audio result
+    let files = [];
 
-if (task.result) {
-  try {
-    parsedResult =
-      typeof task.result === "string"
-        ? JSON.parse(task.result)
-        : task.result;
+    if (task.result) {
+      try {
+        const parsedResult =
+          typeof task.result === "string"
+            ? JSON.parse(task.result)
+            : task.result;
 
-    files = Array.isArray(parsedResult) ? parsedResult : [];
-  } catch (parseError) {
-    console.error(
-      "[MP3 DIAG] Result JSON parse failed:",
-      parseError.message
-    );
-    files = [];
-  }
-}
+        files = Array.isArray(parsedResult) ? parsedResult : [];
+      } catch (parseError) {
+        console.error(
+          "[MP3 DIAG] Result JSON parse failed:",
+          parseError.message
+        );
+      }
+    }
 
-console.log("[MP3 DIAG] Result structure:", {
-  parsedType: typeof parsedResult,
-  isArray: Array.isArray(parsedResult),
-  objectKeys:
-    parsedResult && typeof parsedResult === "object"
-      ? Object.keys(parsedResult)
-      : [],
-  firstItemKeys:
-    Array.isArray(parsedResult) &&
-    parsedResult[0] &&
-    typeof parsedResult[0] === "object"
-      ? Object.keys(parsedResult[0])
-      : []
-});
+    const audioFile = files[0]?.file || null;
 
-const audioFile = files[0]?.file || null;
+    // 6. Save completed audio to private Storage
+    let savedAudio = null;
 
-console.log("[MP3 DIAG] Audio file found:", Boolean(audioFile));
+    if (task.status === 1 && audioFile) {
+      savedAudio = await saveAudioToStorage(
+        savedJob.task_id,
+        userId,
+        audioFile
+      );
+    }
 
-let savedAudio = null;
+    // 7. Determine job status
+    let status = "processing";
 
-if (task.status === 1 && audioFile) {
-  savedAudio = await saveAudioToStorage(
-    savedJob.task_id,
-    req.user.id,
-    audioFile
-  );
+    if (task.status === 1 && savedAudio) {
+      status = "completed";
+    } else if (task.status === 2) {
+      status = "failed";
+    }
 
-  console.log("[MP3 DIAG] Audio saved to Supabase Storage:", {
-    taskId: savedJob.task_id,
-    fileSize: savedAudio.file_size
-  });
-}
-let status = "processing";
+    await supabase
+      .from("music_jobs")
+      .update({ status })
+      .eq("task_id", savedJob.task_id)
+      .eq("user_id", userId);
 
-if (task.status === 1 && savedAudio) {
-  status = "completed";
-} else if (task.status === 2) {
-  status = "failed";
-}
-await supabase
-  .from("music_jobs")
-  .update({ status })
-  .eq("task_id", savedJob.task_id)
-  .eq("user_id", req.user.id);
+    // 8. Return result
+    return res.json({
+      ok: true,
+      job_id: savedJob.task_id,
+      title: savedJob.title,
+      status,
+      audio_url: savedAudio
+        ? `/api/v1/music/jobs/${encodeURIComponent(
+            savedJob.task_id
+          )}/audio`
+        : null
+    });
 
-res.json({
-  ok: true,
-  job_id: task.task_id,
-  title: savedJob.title,
-  status,
-  audio_url: savedAudio
-  ? `/api/v1/music/jobs/${encodeURIComponent(
-      savedJob.task_id
-    )}/audio`
-  : null
-});
   } catch (error) {
     console.error("[MP3 DIAG] Check job failed:", error.message);
 
-    res.status(502).json({
+    return res.status(502).json({
       ok: false,
-      error: error.message
+      error: "Could not check music job"
     });
   }
 });
