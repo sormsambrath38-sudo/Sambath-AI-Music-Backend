@@ -890,6 +890,140 @@ app.get("/api/v1/music/jobs", requireAuth, async (req, res) => {
   }
 });
 
+// ==========================================
+// SAMBATH AI MUSIC - FAVORITE API
+// ==========================================
+
+app.patch(
+  "/api/v1/music/library/:taskId/favorite",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const taskId = String(req.params.taskId || "").trim();
+      const isFavorite = req.body?.is_favorite;
+
+      if (!taskId) {
+        return res.status(400).json({
+          error: "Task ID is required."
+        });
+      }
+
+      if (typeof isFavorite !== "boolean") {
+        return res.status(400).json({
+          error: "is_favorite must be true or false."
+        });
+      }
+
+      // Verify that this song belongs to the logged-in user.
+      const { data: job, error: jobError } = await supabase
+        .from("music_jobs")
+        .select("task_id")
+        .eq("task_id", taskId)
+        .eq("user_id", req.user.id)
+        .maybeSingle();
+
+      if (jobError) {
+        console.error("Favorite ownership check error:", jobError);
+
+        return res.status(500).json({
+          error: "Unable to verify song ownership."
+        });
+      }
+
+      if (!job) {
+        return res.status(404).json({
+          error: "Song not found."
+        });
+      }
+
+      // Save or update the user's favorite status.
+      const { data, error } = await supabase
+        .from("user_song_library")
+        .upsert(
+          {
+            user_id: req.user.id,
+            task_id: taskId,
+            is_favorite: isFavorite
+          },
+          {
+            onConflict: "user_id,task_id"
+          }
+        )
+        .select("task_id, is_favorite")
+        .single();
+
+      if (error) {
+        console.error("Favorite update error:", error);
+
+        return res.status(500).json({
+          error: "Unable to update favorite."
+        });
+      }
+
+      return res.json({
+        success: true,
+        favorite: data
+      });
+
+    } catch (error) {
+      console.error("Favorite API error:", error);
+
+      return res.status(500).json({
+        error: "Internal server error."
+      });
+    }
+  }
+);
+
+// ==========================================
+// END FAVORITE API
+// ==========================================
+
+// ==========================================
+// SAMBATH AI MUSIC - GET FAVORITE SONGS
+// ==========================================
+
+app.get(
+  "/api/v1/music/library/favorites",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("user_song_library")
+        .select("task_id, is_favorite, last_played_at, play_count")
+        .eq("user_id", req.user.id)
+        .eq("is_favorite", true)
+        .order("updated_at", { ascending: false });
+
+      if (error) {
+        console.error("Favorite songs list error:", error);
+
+        return res.status(500).json({
+          ok: false,
+          error: "Could not load favorite songs."
+        });
+      }
+
+      return res.json({
+        ok: true,
+        favorites: data || []
+      });
+
+    } catch (error) {
+      console.error("Favorite songs list failed:", error);
+
+      return res.status(500).json({
+        ok: false,
+        error: "Internal server error."
+      });
+    }
+  }
+);
+
+// ==========================================
+// END GET FAVORITE SONGS
+// ==========================================
+
 // Download audio - owner only
 app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
