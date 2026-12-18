@@ -643,6 +643,26 @@ if (
     error: "tempo must be a whole number between 40 and 240"
   });
 }
+    if (!["male", "female", "duet"].includes(vocal)) {
+  return res.status(400).json({
+    ok: false,
+    error: "vocal must be male, female, or duet"
+  });
+}
+
+if (typeof mood !== "string" || !mood.trim()) {
+  return res.status(400).json({
+    ok: false,
+    error: "mood must be a non-empty string"
+  });
+}
+
+if (typeof music_style !== "string" || !music_style.trim()) {
+  return res.status(400).json({
+    ok: false,
+    error: "music_style must be a non-empty string"
+  });
+}
 
     const vocalDescription = {
       male: "solo male lead vocal",
@@ -657,9 +677,9 @@ if (
   });
 }
     const prompt = [
-  music_style,
+  music_style.trim(),
   song_description.trim(),
-  `${mood} emotional mood`,
+  `${mood.trim()} emotional mood`,
   vocalDescription,
   "Khmer music",
   "clear singing voice",
@@ -764,13 +784,26 @@ if (metadataError) {
     // END SAVE SONG METADATA
     // ==========================================
     
- res.status(202).json({
+if (!metadataSaved) {
+  return res.status(202).json({
+    ok: true,
+    job_id: task.task_id,
+    status: "queued",
+    title: title.trim(),
+    metadata_saved: false,
+    warning: "MUSIC_CREATED_METADATA_NOT_SAVED",
+    message: "Music job was created, but song metadata could not be saved. Please do not generate again."
+  });
+}
+
+return res.status(202).json({
   ok: true,
   job_id: task.task_id,
   status: "queued",
   title: title.trim(),
-  metadata_saved: metadataSaved
+  metadata_saved: true
 });
+    
   } catch (error) {
     res.status(502).json({
       ok: false,
