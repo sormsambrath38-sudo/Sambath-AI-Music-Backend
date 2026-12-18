@@ -1014,6 +1014,7 @@ app.get("/api/v1/music/jobs/:id/details", requireAuth, async (req, res) => {
 
 // ==========================================
 // UPDATE SONG METADATA API
+// TRANSACTION VERSION
 // ==========================================
 
 app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
@@ -1069,7 +1070,7 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
     // Load current metadata
     const { data: current, error: currentError } = await supabase
       .from("song_metadata")
-      .select("*")
+      .select("lyrics, song_description")
       .eq("task_id", taskId)
       .eq("user_id", req.user.id)
       .maybeSingle();
@@ -1093,71 +1094,37 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
         ? song_description
         : current.song_description;
 
-    const previousVersion = current.current_version_number || 1;
-    const nextVersion = previousVersion + 1;
-
-    // Save immutable version first
-    const { data: savedVersion, error: versionError } = await supabase
-      .from("song_metadata_versions")
-      .insert({
-        task_id: taskId,
-        user_id: req.user.id,
-        version_number: nextVersion,
-        lyrics: newLyrics,
-        song_description: newDescription,
-        edited_at: new Date().toISOString(),
-        edited_by: req.user.id
-      })
-      .select("id, version_number")
-      .single();
-
-    if (versionError) {
-      console.error("[METADATA VERSION]", versionError.message);
-
-      return res.status(409).json({
-        ok: false,
-        error: "Could not create a new version. Please try again."
-      });
-    }
-
-    // Update current metadata only if version is unchanged
-    const { data: updated, error: updateError } = await supabase
-      .from("song_metadata")
-      .update({
-        lyrics: newLyrics,
-        song_description: newDescription,
-        current_version_number: nextVersion,
-        updated_at: new Date().toISOString()
-      })
-      .eq("task_id", taskId)
-      .eq("user_id", req.user.id)
-      .eq("current_version_number", previousVersion)
-      .select("*")
-      .maybeSingle();
-
-    if (updateError || !updated) {
-      // Compensate by removing the version that was not applied
-      const { error: rollbackError } = await supabase
-        .from("song_metadata_versions")
-        .delete()
-        .eq("id", savedVersion.id)
-        .eq("user_id", req.user.id);
-
-      if (rollbackError) {
-        console.error("[METADATA VERSION CLEANUP]", rollbackError.message);
+    // Update metadata and create immutable version
+    // inside one database transaction
+    const { data: result, error: rpcError } = await supabase.rpc(
+      "update_song_metadata_version",
+      {
+        p_task_id: taskId,
+        p_user_id: req.user.id,
+        p_lyrics: newLyrics,
+        p_song_description: newDescription
       }
+    );
 
-      return res.status(409).json({
+    if (rpcError) {
+      console.error("[METADATA RPC]", rpcError.message);
+
+      return res.status(500).json({
         ok: false,
-        error: "Metadata changed elsewhere. Please reload and try again."
+        error: "Could not update song metadata. Please try again."
       });
     }
 
     return res.json({
       ok: true,
       message: "Song metadata updated",
-      current_version_number: nextVersion,
-      metadata: updated
+      current_version_number: result.current_version_number,
+      metadata: {
+        task_id: taskId,
+        lyrics: newLyrics,
+        song_description: newDescription,
+        current_version_number: result.current_version_number
+      }
     });
 
   } catch (error) {
@@ -1169,6 +1136,10 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
     });
   }
 });
+
+// ==========================================
+// END UPDATE SONG METADATA API
+// ==========================================
 
 // ==========================================
 // SONG VERSION HISTORY API
