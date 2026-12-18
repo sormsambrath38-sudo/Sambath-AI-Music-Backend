@@ -694,13 +694,72 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         error: "Music job was created but its record could not be saved"
       });
     }
+    
+    // ==========================================
+    // SAVE SONG METADATA + ORIGINAL VERSION 1
+    // ==========================================
 
-    res.status(202).json({
-      ok: true,
-      job_id: task.task_id,
-      status: "queued",
-      title: title.trim()
-    });
+    let metadataSaved = false;
+
+    const metadataRecord = {
+      task_id: task.task_id,
+      user_id: req.user.id,
+      lyrics: instrumental ? "" : lyrics,
+      song_description: song_description.trim(),
+      vocal,
+      mood,
+      music_style,
+      tempo: bpm,
+      instrumental
+    };
+
+    const { error: metadataError } = await supabase
+      .from("song_metadata")
+      .insert(metadataRecord);
+
+    if (metadataError) {
+      console.error(
+        "[SONG METADATA] Save failed:",
+        metadataError.message
+      );
+    } else {
+      const { error: versionError } = await supabase
+        .from("song_metadata_versions")
+        .insert({
+          task_id: task.task_id,
+          user_id: req.user.id,
+          version_number: 1,
+          lyrics: metadataRecord.lyrics,
+          song_description: metadataRecord.song_description,
+          edited_at: null,
+          edited_by: null
+        });
+
+      if (versionError) {
+        console.error(
+          "[SONG METADATA] Original version save failed:",
+          versionError.message
+        );
+      } else {
+        metadataSaved = true;
+        console.log(
+          "[SONG METADATA] Original Version 1 saved:",
+          task.task_id
+        );
+      }
+    }
+
+    // ==========================================
+    // END SAVE SONG METADATA
+    // ==========================================
+    
+ res.status(202).json({
+  ok: true,
+  job_id: task.task_id,
+  status: "queued",
+  title: title.trim(),
+  metadata_saved: metadataSaved
+});
   } catch (error) {
     res.status(502).json({
       ok: false,
