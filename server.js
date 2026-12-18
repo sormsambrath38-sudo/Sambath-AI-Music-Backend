@@ -1062,42 +1062,17 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
       });
     }
 
-    // Load current metadata
-    const { data: current, error: currentError } = await supabase
-      .from("song_metadata")
-      .select("lyrics, song_description")
-      .eq("task_id", taskId)
-      .eq("user_id", req.user.id)
-      .maybeSingle();
-
-    if (currentError) {
-      throw currentError;
-    }
-
-    if (!current) {
-      return res.status(404).json({
-        ok: false,
-        error: "Song metadata not found"
-      });
-    }
-
-    const newLyrics =
-      lyrics !== undefined ? lyrics : current.lyrics;
-
-    const newDescription =
-      song_description !== undefined
-        ? song_description
-        : current.song_description;
-
-    // Update metadata and create immutable version
-    // inside one database transaction
+    // Update metadata safely inside one database transaction
     const { data: result, error: rpcError } = await supabase.rpc(
-      "update_song_metadata_version",
+      "update_song_metadata_version_safe",
       {
         p_task_id: taskId,
         p_user_id: req.user.id,
-        p_lyrics: newLyrics,
-        p_song_description: newDescription
+        p_update_lyrics: lyrics !== undefined,
+        p_lyrics: lyrics !== undefined ? lyrics : null,
+        p_update_song_description: song_description !== undefined,
+        p_song_description:
+          song_description !== undefined ? song_description : null
       }
     );
 
@@ -1110,14 +1085,21 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
       });
     }
 
+    if (!result || result.ok !== true) {
+      return res.status(500).json({
+        ok: false,
+        error: "Metadata update was not confirmed"
+      });
+    }
+
     return res.json({
       ok: true,
       message: "Song metadata updated",
       current_version_number: result.current_version_number,
       metadata: {
         task_id: taskId,
-        lyrics: newLyrics,
-        song_description: newDescription,
+        lyrics: result.lyrics,
+        song_description: result.song_description,
         current_version_number: result.current_version_number
       }
     });
