@@ -623,15 +623,27 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         error: "lyrics is required for vocal songs"
       });
     }
-
+    
+if (typeof instrumental !== "boolean") {
+  return res.status(400).json({
+    ok: false,
+    error: "instrumental must be true or false"
+  });
+}
+    
     const bpm = Number(tempo);
-
-    if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) {
-      return res.status(400).json({
-        ok: false,
-        error: "tempo must be between 40 and 240"
-      });
-    }
+    
+if (
+  !Number.isFinite(bpm) ||
+  !Number.isInteger(bpm) ||
+  bpm < 40 ||
+  bpm > 240
+) {
+  return res.status(400).json({
+    ok: false,
+    error: "tempo must be a whole number between 40 and 240"
+  });
+}
 
     const vocalDescription = {
       male: "solo male lead vocal",
