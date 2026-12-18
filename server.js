@@ -597,15 +597,16 @@ app.get("/api/v1/music/ace-health", async (req, res) => {
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
     const {
-      title = "",
-      lyrics = "",
-      song_description = "",
-      vocal = "male",
-      mood = "emotional",
-      music_style = "Khmer Emotional Pop",
-      tempo = 65,
-      instrumental = false
-    } = req.body || {};
+  title = "",
+  lyrics = "",
+  song_description = "",
+  vocal: rawVocal = "male",
+  mood = "emotional",
+  music_style = "Khmer Emotional Pop",
+  tempo = 65,
+  instrumental = false
+} = req.body || {};
+const vocal = String(rawVocal).trim().toLowerCase();
 
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({
