@@ -950,6 +950,287 @@ app.get("/api/v1/music/jobs", requireAuth, async (req, res) => {
 });
 
 // ==========================================
+// SONG DETAILS API
+// ==========================================
+
+// GET SONG DETAILS
+app.get("/api/v1/music/jobs/:id/details", requireAuth, async (req, res) => {
+  try {
+    const taskId = req.params.id;
+
+    // Verify song ownership
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id, title, status, created_at")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !job) {
+      return res.status(404).json({
+        ok: false,
+        error: "Song not found"
+      });
+    }
+
+    const { data: metadata, error: metadataError } = await supabase
+      .from("song_metadata")
+      .select("*")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (metadataError) {
+      console.error("[SONG DETAILS]", metadataError.message);
+      return res.status(500).json({
+        ok: false,
+        error: "Could not load song metadata"
+      });
+    }
+
+    if (!metadata) {
+      return res.status(404).json({
+        ok: false,
+        error: "Song metadata not found"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      song: {
+        ...job,
+        ...metadata
+      }
+    });
+
+  } catch (error) {
+    console.error("[SONG DETAILS]", error);
+    return res.status(500).json({
+      ok: false,
+      error: "Could not load song details"
+    });
+  }
+});
+
+// ==========================================
+// UPDATE SONG METADATA API
+// ==========================================
+
+app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
+  try {
+    const taskId = req.params.id;
+    const { lyrics, song_description } = req.body || {};
+
+    if (
+      lyrics !== undefined &&
+      typeof lyrics !== "string"
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "lyrics must be a string"
+      });
+    }
+
+    if (
+      song_description !== undefined &&
+      typeof song_description !== "string"
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "song_description must be a string"
+      });
+    }
+
+    if (
+      lyrics === undefined &&
+      song_description === undefined
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "No metadata changes provided"
+      });
+    }
+
+    // Verify song ownership
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !job) {
+      return res.status(404).json({
+        ok: false,
+        error: "Song not found"
+      });
+    }
+
+    // Load current metadata
+    const { data: current, error: currentError } = await supabase
+      .from("song_metadata")
+      .select("*")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (currentError) {
+      throw currentError;
+    }
+
+    if (!current) {
+      return res.status(404).json({
+        ok: false,
+        error: "Song metadata not found"
+      });
+    }
+
+    const newLyrics =
+      lyrics !== undefined ? lyrics : current.lyrics;
+
+    const newDescription =
+      song_description !== undefined
+        ? song_description
+        : current.song_description;
+
+    const previousVersion = current.current_version_number || 1;
+    const nextVersion = previousVersion + 1;
+
+    // Save immutable version first
+    const { data: savedVersion, error: versionError } = await supabase
+      .from("song_metadata_versions")
+      .insert({
+        task_id: taskId,
+        user_id: req.user.id,
+        version_number: nextVersion,
+        lyrics: newLyrics,
+        song_description: newDescription,
+        edited_at: new Date().toISOString(),
+        edited_by: req.user.id
+      })
+      .select("id, version_number")
+      .single();
+
+    if (versionError) {
+      console.error("[METADATA VERSION]", versionError.message);
+
+      return res.status(409).json({
+        ok: false,
+        error: "Could not create a new version. Please try again."
+      });
+    }
+
+    // Update current metadata only if version is unchanged
+    const { data: updated, error: updateError } = await supabase
+      .from("song_metadata")
+      .update({
+        lyrics: newLyrics,
+        song_description: newDescription,
+        current_version_number: nextVersion,
+        updated_at: new Date().toISOString()
+      })
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .eq("current_version_number", previousVersion)
+      .select("*")
+      .maybeSingle();
+
+    if (updateError || !updated) {
+      // Compensate by removing the version that was not applied
+      const { error: rollbackError } = await supabase
+        .from("song_metadata_versions")
+        .delete()
+        .eq("id", savedVersion.id)
+        .eq("user_id", req.user.id);
+
+      if (rollbackError) {
+        console.error("[METADATA VERSION CLEANUP]", rollbackError.message);
+      }
+
+      return res.status(409).json({
+        ok: false,
+        error: "Metadata changed elsewhere. Please reload and try again."
+      });
+    }
+
+    return res.json({
+      ok: true,
+      message: "Song metadata updated",
+      current_version_number: nextVersion,
+      metadata: updated
+    });
+
+  } catch (error) {
+    console.error("[UPDATE SONG METADATA]", error);
+
+    return res.status(500).json({
+      ok: false,
+      error: "Could not update song metadata"
+    });
+  }
+});
+
+// ==========================================
+// SONG VERSION HISTORY API
+// ==========================================
+
+app.get("/api/v1/music/jobs/:id/versions", requireAuth, async (req, res) => {
+  try {
+    const taskId = req.params.id;
+
+    // Verify song ownership
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !job) {
+      return res.status(404).json({
+        ok: false,
+        error: "Song not found"
+      });
+    }
+
+    const { data: versions, error: versionsError } = await supabase
+      .from("song_metadata_versions")
+      .select("id, version_number, lyrics, song_description, edited_at, edited_by, created_at")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .order("version_number", { ascending: false });
+
+    if (versionsError) {
+      console.error("[SONG VERSIONS]", versionsError.message);
+
+      return res.status(500).json({
+        ok: false,
+        error: "Could not load song versions"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      task_id: taskId,
+      versions: versions || []
+    });
+
+  } catch (error) {
+    console.error("[SONG VERSIONS]", error);
+
+    return res.status(500).json({
+      ok: false,
+      error: "Could not load song versions"
+    });
+  }
+});
+
+// ==========================================
+// END SONG DETAILS & METADATA APIs
+// ==========================================
+
+
+// ==========================================
 // SAMBATH AI MUSIC - FAVORITE API
 // ==========================================
 
