@@ -730,19 +730,24 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         }
       );
 
-    if (metadataError) {
-      console.error(
-        "[SONG METADATA TRANSACTION] Save failed:",
-        metadataError.message
-      );
-    } else {
-      metadataSaved = true;
+if (metadataError) {
+  console.error(
+    "[SONG METADATA TRANSACTION] Save failed:",
+    metadataError.message
+  );
+} else if (!metadataResult || metadataResult.ok !== true) {
+  console.error(
+    "[SONG METADATA TRANSACTION] Save was not confirmed:",
+    task.task_id
+  );
+} else {
+  metadataSaved = true;
 
-      console.log(
-        "[SONG METADATA] Original Version 1 saved:",
-        task.task_id
-      );
-    }
+  console.log(
+    "[SONG METADATA] Original Version 1 saved:",
+    task.task_id
+  );
+}
 
     // ==========================================
     // END SAVE SONG METADATA
