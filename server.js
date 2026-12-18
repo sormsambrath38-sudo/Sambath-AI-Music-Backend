@@ -697,6 +697,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     
     // ==========================================
     // SAVE SONG METADATA + ORIGINAL VERSION 1
+    // TRANSACTION VERSION
     // ==========================================
 
     let metadataSaved = false;
@@ -713,40 +714,34 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       instrumental
     };
 
-    const { error: metadataError } = await supabase
-      .from("song_metadata")
-      .insert(metadataRecord);
+    const { data: metadataResult, error: metadataError } =
+      await supabase.rpc(
+        "create_song_metadata_with_original",
+        {
+          p_task_id: task.task_id,
+          p_user_id: req.user.id,
+          p_lyrics: metadataRecord.lyrics,
+          p_song_description: metadataRecord.song_description,
+          p_vocal: metadataRecord.vocal,
+          p_mood: metadataRecord.mood,
+          p_music_style: metadataRecord.music_style,
+          p_tempo: metadataRecord.tempo,
+          p_instrumental: metadataRecord.instrumental
+        }
+      );
 
     if (metadataError) {
       console.error(
-        "[SONG METADATA] Save failed:",
+        "[SONG METADATA TRANSACTION] Save failed:",
         metadataError.message
       );
     } else {
-      const { error: versionError } = await supabase
-        .from("song_metadata_versions")
-        .insert({
-          task_id: task.task_id,
-          user_id: req.user.id,
-          version_number: 1,
-          lyrics: metadataRecord.lyrics,
-          song_description: metadataRecord.song_description,
-          edited_at: null,
-          edited_by: null
-        });
+      metadataSaved = true;
 
-      if (versionError) {
-        console.error(
-          "[SONG METADATA] Original version save failed:",
-          versionError.message
-        );
-      } else {
-        metadataSaved = true;
-        console.log(
-          "[SONG METADATA] Original Version 1 saved:",
-          task.task_id
-        );
-      }
+      console.log(
+        "[SONG METADATA] Original Version 1 saved:",
+        task.task_id
+      );
     }
 
     // ==========================================
