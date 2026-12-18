@@ -613,6 +613,12 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         error: "title is required"
       });
     }
+     if (typeof instrumental !== "boolean") {
+      return res.status(400).json({
+        ok: false,
+        error: "instrumental must be true or false"
+      });
+    }
 
     if (
       typeof lyrics !== "string" ||
@@ -623,13 +629,6 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         error: "lyrics is required for vocal songs"
       });
     }
-    
-if (typeof instrumental !== "boolean") {
-  return res.status(400).json({
-    ok: false,
-    error: "instrumental must be true or false"
-  });
-}
     
     const bpm = Number(tempo);
     
