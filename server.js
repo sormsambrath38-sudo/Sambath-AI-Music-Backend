@@ -710,103 +710,76 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       throw new Error("ACE-Step did not return a task ID");
     }
 
-    const { error: saveError } = await supabase
-      .from("music_jobs")
-      .insert({
-        task_id: task.task_id,
-        user_id: req.user.id,
-        title: title.trim(),
-        status: "queued"
-      });
-
-    if (saveError) {
-      console.error("Job record save failed:", saveError.message);
-      return res.status(500).json({
-        ok: false,
-        error: "Music job was created but its record could not be saved"
-      });
-    }
-    
     // ==========================================
-    // SAVE SONG METADATA + ORIGINAL VERSION 1
-    // TRANSACTION VERSION
+    // CREATE MUSIC JOB + METADATA + ORIGINAL V1
+    // SINGLE DATABASE TRANSACTION
     // ==========================================
 
-    let metadataSaved = false;
-
-    const metadataRecord = {
-      task_id: task.task_id,
-      user_id: req.user.id,
-      lyrics: instrumental ? "" : lyrics,
-      song_description: song_description.trim(),
-      vocal,
-      mood,
-      music_style,
-      tempo: bpm,
-      instrumental
-    };
-
-    const { data: metadataResult, error: metadataError } =
+    const { data: createResult, error: createError } =
       await supabase.rpc(
-        "create_song_metadata_with_original",
+        "create_music_job_with_metadata",
         {
           p_task_id: task.task_id,
           p_user_id: req.user.id,
-          p_lyrics: metadataRecord.lyrics,
-          p_song_description: metadataRecord.song_description,
-          p_vocal: metadataRecord.vocal,
-          p_mood: metadataRecord.mood,
-          p_music_style: metadataRecord.music_style,
-          p_tempo: metadataRecord.tempo,
-          p_instrumental: metadataRecord.instrumental
+          p_title: title.trim(),
+          p_lyrics: instrumental ? "" : lyrics,
+          p_song_description: song_description.trim(),
+          p_vocal: vocal,
+          p_mood: mood.trim(),
+          p_music_style: music_style.trim(),
+          p_tempo: bpm,
+          p_instrumental: instrumental
         }
       );
 
-if (metadataError) {
-  console.error(
-    "[SONG METADATA TRANSACTION] Save failed:",
-    metadataError.message
-  );
-} else if (!metadataResult || metadataResult.ok !== true) {
-  console.error(
-    "[SONG METADATA TRANSACTION] Save was not confirmed:",
-    task.task_id
-  );
-} else {
-  metadataSaved = true;
+    if (createError) {
+      console.error(
+        "[MUSIC JOB TRANSACTION] Save failed:",
+        createError.message,
+        "Task:",
+        task.task_id
+      );
 
-  console.log(
-    "[SONG METADATA] Original Version 1 saved:",
-    task.task_id
-  );
-}
+      return res.status(500).json({
+        ok: false,
+        error: "MUSIC_JOB_DATABASE_SAVE_FAILED",
+        job_id: task.task_id,
+        message: "Music task was created by the provider, but database saving failed. Please do not generate again."
+      });
+    }
 
-    // ==========================================
-    // END SAVE SONG METADATA
-    // ==========================================
-    
-if (!metadataSaved) {
-  return res.status(202).json({
-    ok: true,
-    job_id: task.task_id,
-    status: "queued",
-    title: title.trim(),
-    metadata_saved: false,
-    warning: "MUSIC_CREATED_METADATA_NOT_SAVED",
-    message: "Music job was created, but song metadata could not be saved. Please do not generate again."
-  });
-}
+    if (!createResult || createResult.ok !== true) {
+      console.error(
+        "[MUSIC JOB TRANSACTION] Save was not confirmed:",
+        task.task_id
+      );
 
-return res.status(202).json({
-  ok: true,
-  job_id: task.task_id,
-  status: "queued",
-  title: title.trim(),
-  metadata_saved: true
-});
-    
+      return res.status(500).json({
+        ok: false,
+        error: "MUSIC_JOB_DATABASE_SAVE_NOT_CONFIRMED",
+        job_id: task.task_id,
+        message: "Database did not confirm saving. Please do not generate again."
+      });
+    }
+
+    console.log(
+      "[MUSIC JOB TRANSACTION] Job + Metadata + Original Version 1 saved:",
+      task.task_id
+    );
+
+    return res.status(202).json({
+      ok: true,
+      job_id: task.task_id,
+      status: "queued",
+      title: title.trim(),
+      metadata_saved: true,
+      version_number: 1
+    });
+
   } catch (error) {
-    res.status(502).json({
+    console.error("[MUSIC GENERATE ERROR]", error);
+
+    return res.status(502).json({
       ok: false,
       error: error.message
     });
