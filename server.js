@@ -576,6 +576,74 @@ app.patch(
   }
 );
 
+
+// Admin Finance — manually recorded, auditable USD entries.
+// Payment-provider income must not be inferred from credit balances.
+app.get("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const period = String(req.query.period || "30d");
+    const days = period === "7d" ? 7 : period === "90d" ? 90 : period === "all" ? null : 30;
+    let query = supabase.from("admin_financial_entries")
+      .select("id,entry_type,category,amount_usd,currency,description,source,occurred_at,created_at")
+      .order("occurred_at", { ascending: false }).limit(1000);
+    if (days !== null) {
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      query = query.gte("occurred_at", since);
+    }
+    const { data, error } = await query;
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok:false, code:"FINANCE_MIGRATION_REQUIRED", error:"Finance database migration has not been applied yet." });
+      }
+      throw error;
+    }
+    const entries = data || [];
+    const revenue = entries.filter(x => x.entry_type === "revenue").reduce((n,x)=>n+Number(x.amount_usd||0),0);
+    const expenses = entries.filter(x => x.entry_type === "expense").reduce((n,x)=>n+Number(x.amount_usd||0),0);
+    res.json({ ok:true, currency:"USD", period, totals:{ revenue, expenses, net:revenue-expenses, entries:entries.length }, entries });
+  } catch (error) {
+    console.error("Admin finance error:", error.message);
+    res.status(500).json({ ok:false, error:"Could not load finance records." });
+  }
+});
+
+app.post("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const entryType = String(body.entry_type || "");
+    const category = String(body.category || "").trim().slice(0,60);
+    const source = String(body.source || "manual").trim().slice(0,80);
+    const description = String(body.description || "").trim().slice(0,500);
+    const amount = Number(body.amount_usd);
+    const occurredAt = body.occurred_at ? new Date(body.occurred_at) : new Date();
+    if (!["revenue","expense"].includes(entryType) || !category ||
+        !Number.isFinite(amount) || amount <= 0 || amount > 100000000 ||
+        Number(amount.toFixed(2)) !== amount || Number.isNaN(occurredAt.getTime())) {
+      return res.status(400).json({ ok:false, error:"Enter a valid type, category, positive USD amount (max 2 decimals), and date." });
+    }
+    const { data, error } = await supabase.from("admin_financial_entries").insert({
+      entry_type:entryType, category, amount_usd:amount, currency:"USD",
+      description, source, occurred_at:occurredAt.toISOString(), created_by:req.user.id
+    }).select("id,entry_type,category,amount_usd,currency,description,source,occurred_at,created_at").single();
+    if (error) throw error;
+    res.status(201).json({ ok:true, entry:data });
+  } catch (error) {
+    console.error("Admin finance insert error:", error.message);
+    res.status(500).json({ ok:false, error:"Could not save finance entry. Check that the migration is installed." });
+  }
+});
+
+// Operational readiness alerts. These are configuration checks, not intrusion detection.
+app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
+  const checks = [
+    { id:"supabase", label:"Supabase connection configuration", ok:supabaseReady, severity:"critical", detail:supabaseReady?"Server credentials are configured.":"SUPABASE_URL or SUPABASE_SECRET_KEY is missing." },
+    { id:"ace", label:"ACE-Step provider configuration", ok:Boolean(ACE_URL), severity:"high", detail:ACE_URL?"Provider URL is configured.":"ACE_STEP_API_URL is missing." },
+    { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." },
+    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(process.env.HEARTMULA_API_KEY), severity:"medium", detail:process.env.HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity is not verified here.":"HEARTMULA_API_KEY is not configured." }
+  ];
+  res.json({ ok:true, generated_at:new Date().toISOString(), alert_count:checks.filter(x=>!x.ok).length, checks });
+});
+
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
