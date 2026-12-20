@@ -355,6 +355,14 @@ app.put("/api/v1/admin/credit-costs/:creditType", requireAuth, requireAdmin, asy
        typeof enabled!=="boolean") {
       return res.status(400).json({ok:false,error:"Provide a valid credit type, positive whole-number cost, and enabled boolean."});
     }
+    // Only generation is currently wired end-to-end to reserve/settle/release/refund.
+    // Never allow an Owner to configure charges for services that do not yet enforce them.
+    if(creditType!=="generation") {
+      return res.status(409).json({
+        ok:false,code:"SERVICE_CREDIT_FLOW_NOT_READY",
+        error:"Download and Song Doctor credit charging are not enabled yet. Their service flows must be integrated and tested before costs can be configured."
+      });
+    }
     const {data,error}=await supabase.from("credit_cost_rules").upsert({
       credit_type:creditType,credits_per_unit:credits,is_enabled:enabled,
       updated_at:new Date().toISOString(),updated_by:req.user.id
