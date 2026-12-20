@@ -132,6 +132,75 @@ async function aceRequest(path, options = {}) {
   return data;
 }
 
+// AI generation usage telemetry. This records timings only; it does not set prices or deduct credits.
+async function recordAiGenerationAccepted({
+  taskId, userId, model, gpuType, requestedDurationSeconds,
+  inferenceSteps, thinking, requestStartedAt
+}) {
+  try {
+    const { error } = await supabase.from("ai_generation_usage_events").insert({
+      task_id: taskId,
+      user_id: userId,
+      provider: "ace_step",
+      model,
+      gpu_type: gpuType || null,
+      requested_duration_seconds: requestedDurationSeconds,
+      inference_steps: inferenceSteps,
+      thinking: Boolean(thinking),
+      status: "accepted",
+      request_started_at: requestStartedAt,
+      provider_accepted_at: new Date().toISOString()
+    });
+    if (error) {
+      console.error("[AI USAGE] Could not record accepted task:", error.message);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error("[AI USAGE] Telemetry insert failed:", error.message);
+    return false;
+  }
+}
+
+async function updateAiGenerationUsage(taskId, status) {
+  if (!["processing", "completed", "failed"].includes(status)) return;
+  try {
+    const { data: event, error: readError } = await supabase
+      .from("ai_generation_usage_events")
+      .select("request_started_at,status")
+      .eq("task_id", taskId)
+      .maybeSingle();
+
+    if (readError || !event) {
+      if (readError) console.error("[AI USAGE] Telemetry lookup failed:", readError.message);
+      return;
+    }
+    if (["completed", "failed"].includes(event.status)) return;
+
+    const update = { status };
+    if (status === "completed" || status === "failed") {
+      const completedAt = new Date();
+      const startedAt = new Date(event.request_started_at);
+      update.completed_at = completedAt.toISOString();
+      update.total_elapsed_seconds = Number.isFinite(startedAt.getTime())
+        ? Math.max(0, (completedAt.getTime() - startedAt.getTime()) / 1000)
+        : null;
+    }
+
+    const { error: updateError } = await supabase
+      .from("ai_generation_usage_events")
+      .update(update)
+      .eq("task_id", taskId)
+      .in("status", ["accepted", "processing"]);
+
+    if (updateError) {
+      console.error("[AI USAGE] Telemetry update failed:", updateError.message);
+    }
+  } catch (error) {
+    console.error("[AI USAGE] Telemetry update exception:", error.message);
+  }
+}
+
 async function saveAudioToStorage(taskId, userId, audioFile) {
   if (!supabaseReady || !supabase) {
     throw new Error("Supabase is not configured");
@@ -644,6 +713,53 @@ app.patch(
   }
 );
 
+
+// Admin-only AI usage telemetry. Timings are operational measurements, not billed cost.
+app.get("/api/v1/admin/ai-usage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const requestedLimit = Number.parseInt(String(req.query.limit || "100"), 10);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(500, Math.max(1, requestedLimit))
+      : 100;
+
+    const { data, error } = await supabase
+      .from("ai_generation_usage_events")
+      .select("task_id,user_id,provider,model,gpu_type,requested_duration_seconds,inference_steps,thinking,status,request_started_at,provider_accepted_at,completed_at,total_elapsed_seconds,created_at")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error("[ADMIN AI USAGE] Query failed:", error.message);
+      return res.status(503).json({
+        ok: false,
+        code: "AI_USAGE_MIGRATION_REQUIRED",
+        error: "AI usage telemetry is not available. Apply the AI usage migration first."
+      });
+    }
+
+    const events = data || [];
+    const completed = events.filter(item => item.status === "completed");
+    const failed = events.filter(item => item.status === "failed");
+    const measuredSeconds = completed.reduce(
+      (sum, item) => sum + (Number(item.total_elapsed_seconds) || 0), 0
+    );
+
+    return res.json({
+      ok: true,
+      note: "Elapsed time is a workload metric, not a provider invoice or exact GPU billing amount.",
+      summary: {
+        returned: events.length,
+        completed: completed.length,
+        failed: failed.length,
+        completed_elapsed_seconds: Number(measuredSeconds.toFixed(3))
+      },
+      events
+    });
+  } catch (error) {
+    console.error("[ADMIN AI USAGE] Request failed:", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load AI usage telemetry." });
+  }
+});
 
 // Admin Finance — manually recorded, auditable USD entries.
 // Payment-provider income must not be inferred from credit balances.
@@ -1255,6 +1371,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       model: "acestep-v15-turbo"
     };
 
+    const generationRequestStartedAt = new Date().toISOString();
     const result = await aceRequest("/release_task", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -1317,6 +1434,17 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         message: "Database did not confirm saving. Please do not generate again."
       });
     }
+
+    await recordAiGenerationAccepted({
+      taskId: task.task_id,
+      userId: req.user.id,
+      model: payload.model,
+      gpuType: process.env.RUNPOD_GPU_TYPE || null,
+      requestedDurationSeconds: durationSeconds,
+      inferenceSteps: payload.inference_steps,
+      thinking: payload.thinking,
+      requestStartedAt: generationRequestStartedAt
+    });
 
     console.log(
       "[MUSIC JOB TRANSACTION] Job + Metadata + Original Version 1 saved:",
@@ -1407,6 +1535,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         .eq("task_id", savedJob.task_id)
         .eq("user_id", userId);
 
+      await updateAiGenerationUsage(savedJob.task_id, "completed");
+
       return res.json({
         ok: true,
         job_id: savedJob.task_id,
@@ -1483,6 +1613,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       .update({ status })
       .eq("task_id", savedJob.task_id)
       .eq("user_id", userId);
+
+    await updateAiGenerationUsage(savedJob.task_id, status);
 
     // 8. Return result
     return res.json({
