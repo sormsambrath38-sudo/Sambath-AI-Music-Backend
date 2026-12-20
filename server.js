@@ -1396,7 +1396,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         if(settleError)console.error("[CREDIT SETTLE] Accepted provider task could not be settled:",settleError.message);
         return res.status(500).json({ ok:false, code:settleError?"CREDIT_SETTLEMENT_FAILED":"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song. Do not press Generate again; contact support with this Job ID if it does not appear in My Songs." });
       }
-      const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId, reservation_id:reservationId });
+      const { error: mappingError } = await supabase.from("music_job_provider_tasks").upsert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId, reservation_id:reservationId }, { onConflict:"local_task_id" });
       if (mappingError) {
         console.error("[HEARTMULA JOB MAP] Provider task accepted but provider mapping save failed:", mappingError.message);
         const {error:settleError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
