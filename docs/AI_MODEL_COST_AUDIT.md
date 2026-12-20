@@ -10,6 +10,10 @@ Do not publish a fixed Credit price per song yet. The backend currently submits 
 - RunPod's public RTX 4090 page lists Secure Cloud on-demand pricing from USD 0.89/GPU-hour (page updated 2026-12-09). This is a reference price only. The actual account, region, cloud type, GPU availability, storage and billing records must be checked in the owner's RunPod console/invoice.
 - ACE-Step's own benchmark guide recommends measuring total wall time and breaking it into LM planning, DiT diffusion, VAE decoding, and audio saving. Its published speed claims are not a substitute for testing this exact deployment and workload.
 
+## HeartMuLa provider cost boundary
+
+The optional HeartMuLa `heartmula-v1` provider is not part of the self-hosted ACE-Step GPU cost calculation. The current HeartMuLa API documentation lists 10 HeartMuLa credits per generation task. These are deducted from the connected HeartMuLa account, not the SAMBATH AI MUSIC credit wallet. Confirm the owner's current plan, available balance and actual provider billing terms before enabling the option for users. Failed HeartMuLa tasks are handled under the provider's refund policy. Do not convert those external credits into a SAMBATH retail price until the owner approves the commercial pricing model.
+
 ## Important distinction
 
 `total_elapsed_seconds` collected by this backend measures the elapsed time from the backend request to the point where the user-facing job reaches a terminal status. It can include queueing, polling intervals, and audio storage. It is useful operational telemetry, but it is **not** exact GPU-active time and must not be converted directly into a billed GPU cost.
