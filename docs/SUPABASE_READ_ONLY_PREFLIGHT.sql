@@ -61,7 +61,7 @@ select n.nspname as schema_name, p.proname as function_name,
 from pg_proc p
 join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
-  and p.proname in ('create_music_job_with_metadata','is_admin','handle_new_user')
+  and p.proname in ('create_music_job_with_metadata','is_admin','handle_new_user','reserve_user_credits','settle_user_credit_reservation','release_user_credit_reservation','refund_user_credit_reservation')
 order by p.proname, identity_arguments;
 
 -- 6) Existing Storage buckets and policies (bucket visibility matters).
