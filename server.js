@@ -1265,6 +1265,35 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       const idempotencyKey = String(req.get("Idempotency-Key") || crypto.randomUUID());
       const validIdempotencyKey = idempotencyKey.length >= 1 && idempotencyKey.length <= 128 && Array.from(idempotencyKey).every(ch => ch.charCodeAt(0) >= 33 && ch.charCodeAt(0) <= 126);
       if (!validIdempotencyKey) return res.status(400).json({ ok:false, code:"INVALID_IDEMPOTENCY_KEY", error:"A valid Idempotency-Key (1–128 visible ASCII characters) is required." });
+
+      // Hold the configured SAMBATH generation credits before contacting HeartMuLa.
+      // The wallet is only deducted after HeartMuLa confirms task acceptance.
+      const { data: reservationResult, error: reservationError } = await supabase.rpc("reserve_user_credits", {
+        p_user_id:req.user.id,
+        p_credit_type:"generation",
+        p_idempotency_key:idempotencyKey,
+        p_reference_type:"music_generation_request",
+        p_reference_id:idempotencyKey
+      });
+      if (reservationError) {
+        console.error("[CREDIT RESERVE] RPC failed:",reservationError.message);
+        return res.status(503).json({ok:false,code:"CREDIT_WALLET_NOT_READY",error:"Credit Wallet is not ready. No music request was sent to HeartMuLa."});
+      }
+      if (!reservationResult || reservationResult.ok !== true) {
+        const insufficient = reservationResult?.code === "INSUFFICIENT_CREDITS";
+        const notConfigured = reservationResult?.code === "CREDIT_COST_NOT_CONFIGURED";
+        return res.status(insufficient?402:503).json({
+          ok:false,
+          code:reservationResult?.code||"CREDIT_RESERVATION_FAILED",
+          error:insufficient
+            ? "You do not have enough SAMBATH generation credits. Please review your Credit Wallet."
+            : notConfigured
+              ? "The Owner has not configured the generation credit cost yet. No credits were deducted."
+              : "Could not reserve credits. No music request was sent to HeartMuLa."
+        });
+      }
+      const reservationId=reservationResult.reservation_id;
+      if(!reservationId) return res.status(503).json({ok:false,code:"CREDIT_RESERVATION_ID_MISSING",error:"Credit reservation could not be confirmed. No music request was sent."});
       const generationRequestStartedAt = new Date().toISOString();
       const heartResponse = await heartMuLaFetch("/v1/generate", {
         method:"POST",
@@ -1279,11 +1308,25 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         const providerCode = typeof providerError === "object" ? providerError.code : "HEARTMULA_REQUEST_FAILED";
         const providerMessage = typeof providerError === "object" ? providerError.message : providerError;
         console.error("[HEARTMULA GENERATE] Provider rejected request:", { status:heartResponse.status, code:providerCode || null });
+        // Definite 4xx rejection means no provider task was accepted: release the hold.
+        // Keep the hold on 5xx/ambiguous responses because the provider may have accepted
+        // the idempotent request before the connection failed.
+        if(heartResponse.status>=400 && heartResponse.status<500){
+          const {error:releaseError}=await supabase.rpc("release_user_credit_reservation",{p_reservation_id:reservationId});
+          if(releaseError)console.error("[CREDIT RELEASE] Could not release rejected request:",releaseError.message);
+        }
         const status = heartResponse.status === 402 ? 402 : heartResponse.status === 429 ? 429 : heartResponse.status === 422 ? 400 : heartResponse.status === 401 ? 503 : 502;
         return res.status(status).json({ ok:false, code:providerCode || "HEARTMULA_REQUEST_FAILED", error:status === 402 ? "HeartMuLa requires an active API plan and sufficient HeartMuLa credits (10 credits per song)." : status === 429 ? "HeartMuLa is rate-limiting requests. Please wait and try again." : status === 400 ? (providerMessage || "HeartMuLa rejected the song details.") : "HeartMuLa could not start the song. Please check provider readiness and try again." });
       }
       const providerTaskId = String(heartData.data.id);
       const localTaskId = "hm_" + providerTaskId;
+      // Link the reserved credits to the accepted local job so a later confirmed
+      // provider failure can refund this exact reservation once.
+      const {error:reservationLinkError}=await supabase.from("credit_reservations")
+        .update({reference_type:"music_job",reference_id:localTaskId})
+        .eq("id",reservationId).eq("user_id",req.user.id);
+      if(reservationLinkError)console.error("[CREDIT RESERVE] Could not attach job reference:",reservationLinkError.message);
+
       const { data: createResult, error: createError } = await supabase.rpc("create_music_job_with_metadata", {
         p_task_id:localTaskId, p_user_id:req.user.id, p_title:title.trim(), p_lyrics:lyrics,
         p_song_description:song_description.trim(), p_vocal:vocal, p_mood:mood.trim(),
@@ -1291,12 +1334,21 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       });
       if (createError || !createResult || createResult.ok !== true) {
         console.error("[HEARTMULA JOB SAVE] Provider task accepted but job metadata save failed:", { taskId:providerTaskId, error:createError?.message || "not confirmed" });
-        return res.status(500).json({ ok:false, code:"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song and may have used 10 provider credits, but SAMBATH AI MUSIC could not confirm the library record. Do not press Generate again; contact support with this Job ID." });
+        const {error:settleError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
+        if(settleError)console.error("[CREDIT SETTLE] Accepted provider task could not be settled:",settleError.message);
+        return res.status(500).json({ ok:false, code:settleError?"CREDIT_SETTLEMENT_FAILED":"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song. Do not press Generate again; contact support with this Job ID if it does not appear in My Songs." });
       }
       const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId });
       if (mappingError) {
         console.error("[HEARTMULA JOB MAP] Provider task accepted but provider mapping save failed:", mappingError.message);
-        return res.status(500).json({ ok:false, code:"MUSIC_PROVIDER_MAPPING_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song, but its provider task link could not be saved. Do not generate again; contact support with this Job ID." });
+        const {error:settleError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
+        if(settleError)console.error("[CREDIT SETTLE] Accepted provider task could not be settled:",settleError.message);
+        return res.status(500).json({ ok:false, code:settleError?"CREDIT_SETTLEMENT_FAILED":"MUSIC_PROVIDER_MAPPING_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song. Do not generate again; contact support with this Job ID." });
+      }
+      const {data:settlementResult,error:settlementError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
+      if(settlementError || settlementResult?.ok!==true){
+        console.error("[CREDIT SETTLE] HeartMuLa accepted the job but SAMBATH wallet settlement needs retry:",settlementError?.message||settlementResult?.code);
+        return res.status(500).json({ok:false,code:"CREDIT_SETTLEMENT_FAILED",job_id:localTaskId,message:"Your song request was accepted. Credit settlement is being held for safe reconciliation; do not generate again."});
       }
       await recordAiGenerationAccepted({ taskId:localTaskId, userId:req.user.id, provider:"heartmula", model:"heartmula-v1", gpuType:null, requestedDurationSeconds:durationSeconds, inferenceSteps:null, thinking:false, requestStartedAt:generationRequestStartedAt });
       return res.status(202).json({ ok:true, job_id:localTaskId, provider:"heartmula", status:heartData.data.status || "pending", title:title.trim(), metadata_saved:true, version_number:1, provider_credits:10 });
