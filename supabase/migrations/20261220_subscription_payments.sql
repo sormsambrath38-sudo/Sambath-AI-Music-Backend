@@ -64,7 +64,7 @@ create table if not exists public.payway_payment_credentials (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   subscription_id uuid references public.user_subscriptions(id) on delete set null,
-  ctid text not null,
+  provider_credential_id text not null,
   pwt_ciphertext text not null,
   pwt_iv text not null,
   pwt_auth_tag text not null,
@@ -77,7 +77,7 @@ create table if not exists public.payway_payment_credentials (
   frequency text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique(user_id, ctid)
+  unique(user_id, provider_credential_id)
 );
 
 create table if not exists public.payway_webhook_events (
@@ -100,6 +100,10 @@ alter table public.user_subscriptions enable row level security;
 alter table public.payment_transactions enable row level security;
 alter table public.payway_payment_credentials enable row level security;
 alter table public.payway_webhook_events enable row level security;
+
+-- Explicitly prevent browser roles from accessing payment credentials or webhook payloads.
+revoke all on public.payway_payment_credentials, public.payway_webhook_events from public, anon, authenticated;
+grant all on public.payway_payment_credentials, public.payway_webhook_events to service_role;
 
 drop policy if exists "active plans are readable" on public.subscription_plans;
 create policy "active plans are readable"
