@@ -605,6 +605,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   mood = "emotional",
   music_style = "Khmer Emotional Pop",
   tempo = 65,
+  duration_seconds = 180,
   instrumental = false
 } = req.body || {};
 const vocal = String(rawVocal).trim().toLowerCase();
@@ -632,6 +633,11 @@ const vocal = String(rawVocal).trim().toLowerCase();
       });
     }
     
+    const durationSeconds = Number(duration_seconds);
+    if (!Number.isInteger(durationSeconds) || durationSeconds < 120 || durationSeconds > 600) {
+      return res.status(400).json({ ok: false, error: "duration_seconds must be a whole number between 120 and 600" });
+    }
+
     const bpm = Number(tempo);
     
 if (
@@ -695,7 +701,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       thinking: true,
       use_format: true,
       inference_steps: 8,
-      audio_duration: 180,
+      audio_duration: durationSeconds,
       bpm,
       model: "acestep-v15-turbo"
     };
