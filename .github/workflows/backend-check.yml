@@ -1,0 +1,22 @@
+name: Backend syntax check
+
+on:
+  push:
+    branches:
+      - "build/sambath-ai-music-2026-12-19"
+  pull_request:
+    branches:
+      - "build/sambath-ai-music-2026-12-19"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check server JavaScript syntax
+        run: npm run check
