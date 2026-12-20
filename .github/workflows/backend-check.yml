@@ -7,6 +7,7 @@ on:
       - "build/sambath-ai-music-2026-12-19"
   pull_request:
     branches:
+      - "main"
       - "build/sambath-ai-music-2026-12-19"
 
 jobs:
