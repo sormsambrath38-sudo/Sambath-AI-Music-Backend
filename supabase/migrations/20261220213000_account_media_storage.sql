@@ -1,4 +1,6 @@
--- Private account media bucket. Upload paths must begin with the authenticated user's UUID.
+-- Public profile media bucket for avatars and cover images only. Do not store private documents here.
+-- Uploaded profile images are publicly readable; uploads/updates/deletes are restricted to the owner.
+-- Upload paths must begin with the authenticated user's UUID.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('account-media', 'account-media', true, 5242880, array['image/jpeg','image/png','image/webp'])
 on conflict (id) do update set
