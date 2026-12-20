@@ -1378,11 +1378,13 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
       asset.mime_type || "audio/mpeg"
     );
 
-    res.setHeader(
-      "Content-Disposition",
-      'attachment; filename="sambath-ai-music.mp3"'
-    );
+    const audioExtension =
+  asset.mime_type === "audio/wav" ? "wav" : "mp3";
 
+    res.setHeader(
+  "Content-Disposition",
+  `attachment; filename="sambath-ai-music.${audioExtension}"`
+);
     res.setHeader(
       "Content-Length",
       audioBuffer.length
