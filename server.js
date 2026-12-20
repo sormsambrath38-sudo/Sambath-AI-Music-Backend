@@ -133,7 +133,7 @@ async function saveHeartMuLaAudioToStorage(localTaskId, userId, providerTaskId) 
     if (existingAsset.user_id !== userId) throw new Error("Audio ownership mismatch");
     return existingAsset;
   }
-  const response = await fetch(HEARTMULA_API_URL + "/v1/tasks/" + encodeURIComponent(providerTaskId) + "/content", {
+  const response = await heartMuLaFetch("/v1/tasks/" + encodeURIComponent(providerTaskId) + "/content", {
     method:"GET", headers:{ Authorization:"Bearer " + HEARTMULA_API_KEY }
   });
   if (!response.ok) throw new Error("HeartMuLa audio download failed (HTTP " + response.status + ")");
@@ -901,6 +901,20 @@ function estimateHeartMuLaDurationSeconds(lyrics) {
 const HEARTMULA_API_URL = "https://api.heartmula.com";
 const HEARTMULA_API_KEY = process.env.HEARTMULA_API_KEY || "";
 
+// Bound provider network calls so a stalled upstream request cannot hold an app request forever.
+async function heartMuLaFetch(path, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(HEARTMULA_API_URL + path, {
+      ...options,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 app.get("/api/v1/music/providers", requireAuth, (req, res) => {
   return res.json({
     ok: true,
@@ -925,7 +939,7 @@ app.get("/api/v1/music/heartmula/account", requireAuth, async (req, res) => {
     });
   }
   try {
-    const response = await fetch(HEARTMULA_API_URL + "/v1/me", {
+    const response = await heartMuLaFetch("/v1/me", {
       method: "GET",
       headers: { Authorization: "Bearer " + HEARTMULA_API_KEY }
     });
@@ -1150,7 +1164,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       const validIdempotencyKey = idempotencyKey.length >= 1 && idempotencyKey.length <= 128 && Array.from(idempotencyKey).every(ch => ch.charCodeAt(0) >= 33 && ch.charCodeAt(0) <= 126);
       if (!validIdempotencyKey) return res.status(400).json({ ok:false, code:"INVALID_IDEMPOTENCY_KEY", error:"A valid Idempotency-Key (1–128 visible ASCII characters) is required." });
       const generationRequestStartedAt = new Date().toISOString();
-      const heartResponse = await fetch(HEARTMULA_API_URL + "/v1/generate", {
+      const heartResponse = await heartMuLaFetch("/v1/generate", {
         method:"POST",
         headers:{ "Content-Type":"application/json", "Authorization":"Bearer " + HEARTMULA_API_KEY, "Idempotency-Key":idempotencyKey },
         body:JSON.stringify({ model:"heartmula-v1", title:title.trim(), style:heartStyle, lyrics, duration:durationSeconds })
@@ -1279,7 +1293,7 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
 
     if (providerMapping?.provider === "heartmula") {
       if (!HEARTMULA_API_KEY) return res.status(503).json({ ok:false, code:"HEARTMULA_NOT_CONFIGURED", error:"HeartMuLa is not configured on the server." });
-      const heartTaskResponse = await fetch(HEARTMULA_API_URL + "/v1/tasks/" + encodeURIComponent(providerMapping.provider_task_id), {
+      const heartTaskResponse = await heartMuLaFetch("/v1/tasks/" + encodeURIComponent(providerMapping.provider_task_id), {
         method:"GET", headers:{ Authorization:"Bearer " + HEARTMULA_API_KEY }
       });
       const heartRaw = await heartTaskResponse.text();
