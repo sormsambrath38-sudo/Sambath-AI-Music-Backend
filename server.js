@@ -1,6 +1,7 @@
 
 const express = require("express");
 const { createClient } = require("@supabase/supabase-js");
+const NodeID3 = require("node-id3");
 
 const app = express();
 
@@ -1338,10 +1339,24 @@ app.get(
 // Download audio - owner only
 app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
+    const { data: savedJob, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id, title")
+      .eq("task_id", req.params.id)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !savedJob) {
+      return res.status(404).json({
+        ok: false,
+        error: "Saved song not found"
+      });
+    }
+
     const { data: asset, error: assetError } = await supabase
       .from("music_assets")
       .select("task_id, user_id, bucket_name, object_path, mime_type")
-      .eq("task_id", req.params.id)
+      .eq("task_id", savedJob.task_id)
       .eq("user_id", req.user.id)
       .maybeSingle();
 
@@ -1373,24 +1388,54 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
       await audioBlob.arrayBuffer()
     );
 
+    const isMp3 = asset.mime_type === "audio/mpeg";
+
+    // Add ID3 metadata to a temporary response buffer only.
+    // The original audio object in private Supabase Storage is never modified.
+    let downloadBuffer = audioBuffer;
+
+    if (isMp3) {
+      try {
+        const taggedBuffer = NodeID3.write({
+          title: savedJob.title || "Untitled Song",
+          artist: "SAMBATH AI MUSIC",
+          album: "SAMBATH AI MUSIC",
+          genre: "AI Music",
+          encodedBy: "SAMBATH AI MUSIC",
+          comment: {
+            language: "eng",
+            text: "Created with SAMBATH AI MUSIC - Your Story. Your Emotion. Your Music."
+          }
+        }, audioBuffer);
+
+        if (Buffer.isBuffer(taggedBuffer)) {
+          downloadBuffer = taggedBuffer;
+        } else {
+          console.error("[MP3 TAG] ID3 writer returned no tagged buffer.");
+        }
+      } catch (tagError) {
+        console.error("[MP3 TAG] Could not add ID3 metadata:", tagError.message);
+      }
+    }
+
     res.setHeader(
       "Content-Type",
       asset.mime_type || "audio/mpeg"
     );
 
     const audioExtension =
-  asset.mime_type === "audio/wav" ? "wav" : "mp3";
+      asset.mime_type === "audio/wav" ? "wav" : "mp3";
 
     res.setHeader(
-  "Content-Disposition",
-  `attachment; filename="sambath-ai-music.${audioExtension}"`
-);
+      "Content-Disposition",
+      `attachment; filename="sambath-ai-music.${audioExtension}"`
+    );
     res.setHeader(
       "Content-Length",
-      audioBuffer.length
+      downloadBuffer.length
     );
 
-    return res.send(audioBuffer);
+    return res.send(downloadBuffer);
 
   } catch (error) {
     console.error(

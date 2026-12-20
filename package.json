@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "node-id3": "^0.2.9"
   }
 }
-
