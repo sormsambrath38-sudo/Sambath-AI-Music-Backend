@@ -1525,6 +1525,19 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
       });
     }
 
+    // Lyric edits invalidate prior line timestamps; never apply old sync to changed text.
+    if (lyrics !== undefined) {
+      const { error: timingDeleteError } = await supabase
+        .from("song_lyric_timings")
+        .delete()
+        .eq("task_id", taskId)
+        .eq("user_id", req.user.id);
+      if (timingDeleteError) {
+        console.error("[LYRIC TIMING] Could not invalidate stale timing:", timingDeleteError.message);
+        return res.status(500).json({ ok: false, error: "Lyrics were updated but old synchronization could not be cleared. Please contact support before playback." });
+      }
+    }
+
     return res.json({
       ok: true,
       message: "Song metadata updated",
@@ -1610,6 +1623,113 @@ app.get("/api/v1/music/jobs/:id/versions", requireAuth, async (req, res) => {
 // END SONG DETAILS & METADATA APIs
 // ==========================================
 
+
+// ==========================================
+// TIMED LYRICS API — owner-only
+// Stores user-confirmed line start times for synchronized Full Player lyrics.
+// ==========================================
+
+app.get("/api/v1/music/jobs/:id/lyrics-timing", requireAuth, async (req, res) => {
+  try {
+    const taskId = String(req.params.id || "").trim();
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !job) return res.status(404).json({ ok: false, error: "Song not found." });
+
+    const { data, error } = await supabase
+      .from("song_lyric_timings")
+      .select("timings, updated_at")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (error) {
+      console.error("[LYRIC TIMING] Read failed:", error.message);
+      return res.status(500).json({ ok: false, error: "Could not load lyric timing." });
+    }
+
+    return res.json({ ok: true, task_id: taskId, timings: data?.timings || [], updated_at: data?.updated_at || null });
+  } catch (error) {
+    console.error("[LYRIC TIMING] Read error:", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load lyric timing." });
+  }
+});
+
+app.put("/api/v1/music/jobs/:id/lyrics-timing", requireAuth, async (req, res) => {
+  try {
+    const taskId = String(req.params.id || "").trim();
+    const timings = req.body?.timings;
+
+    if (!Array.isArray(timings) || timings.length > 1000) {
+      return res.status(400).json({ ok: false, error: "timings must be an array with at most 1000 entries." });
+    }
+
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError || !job) return res.status(404).json({ ok: false, error: "Song not found." });
+
+    const { data: metadata, error: metadataError } = await supabase
+      .from("song_metadata")
+      .select("lyrics")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (metadataError) {
+      console.error("[LYRIC TIMING] Metadata check failed:", metadataError.message);
+      return res.status(500).json({ ok: false, error: "Could not verify song lyrics." });
+    }
+
+    const lineCount = String(metadata?.lyrics || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean).length;
+    if (!lineCount && timings.length) return res.status(409).json({ ok: false, error: "This song has no saved lyrics to synchronize." });
+
+    let previousTime = -1;
+    const normalized = [];
+    for (const item of timings) {
+      const lineIndex = Number(item?.line_index);
+      const startSeconds = Number(item?.start_seconds);
+      if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= lineCount ||
+          !Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > 3600) {
+        return res.status(400).json({ ok: false, error: "Each timing must have a valid line_index and start_seconds." });
+      }
+      if (lineIndex <= (normalized.length ? normalized[normalized.length - 1].line_index : -1) || startSeconds < previousTime) {
+        return res.status(400).json({ ok: false, error: "Lyric timings must follow lyric order and have non-decreasing start times." });
+      }
+      normalized.push({ line_index: lineIndex, start_seconds: Math.round(startSeconds * 100) / 100 });
+      previousTime = startSeconds;
+    }
+
+    const { data, error } = await supabase
+      .from("song_lyric_timings")
+      .upsert({ task_id: taskId, user_id: req.user.id, timings: normalized, updated_at: new Date().toISOString() }, { onConflict: "task_id,user_id" })
+      .select("timings, updated_at")
+      .single();
+
+    if (error) {
+      console.error("[LYRIC TIMING] Save failed:", error.message);
+      return res.status(500).json({ ok: false, error: "Could not save lyric timing." });
+    }
+
+    return res.json({ ok: true, task_id: taskId, timings: data.timings, updated_at: data.updated_at });
+  } catch (error) {
+    console.error("[LYRIC TIMING] Save error:", error.message);
+    return res.status(500).json({ ok: false, error: "Could not save lyric timing." });
+  }
+});
+
+// ==========================================
+// END TIMED LYRICS API
+// ==========================================
 
 // ==========================================
 // SAMBATH AI MUSIC - FAVORITE API

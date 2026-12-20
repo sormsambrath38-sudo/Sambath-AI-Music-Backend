@@ -5,6 +5,7 @@ on:
     branches:
       - "main"
       - "build/sambath-ai-music-2026-12-19"
+      - "feat/full-player-lyrics-timing-2026-12-20"
   pull_request:
     branches:
       - "main"
