@@ -123,7 +123,7 @@ async function updateAiGenerationUsage(taskId, status) {
   }
 }
 
-// Save HeartMuLa MP3 output into the same private Music Library storage used by ACE-Step.
+// Save HeartMuLa MP3 output into the user's private Music Library storage.
 async function saveHeartMuLaAudioToStorage(localTaskId, userId, providerTaskId) {
   if (!supabaseReady || !supabase || !HEARTMULA_API_KEY) throw new Error("HeartMuLa or Supabase is not configured");
   const { data: existingAsset, error: existingError } = await supabase.from("music_assets")
