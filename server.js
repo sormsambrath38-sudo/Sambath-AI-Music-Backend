@@ -1525,6 +1525,19 @@ app.patch("/api/v1/music/jobs/:id/metadata", requireAuth, async (req, res) => {
       });
     }
 
+    // Lyric edits invalidate prior line timestamps; never apply old sync to changed text.
+    if (lyrics !== undefined) {
+      const { error: timingDeleteError } = await supabase
+        .from("song_lyric_timings")
+        .delete()
+        .eq("task_id", taskId)
+        .eq("user_id", req.user.id);
+      if (timingDeleteError) {
+        console.error("[LYRIC TIMING] Could not invalidate stale timing:", timingDeleteError.message);
+        return res.status(500).json({ ok: false, error: "Lyrics were updated but old synchronization could not be cleared. Please contact support before playback." });
+      }
+    }
+
     return res.json({
       ok: true,
       message: "Song metadata updated",
