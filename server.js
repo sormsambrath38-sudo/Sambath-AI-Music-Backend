@@ -1336,6 +1336,70 @@ app.get(
 // END GET FAVORITE SONGS
 // ==========================================
 
+// Song cover artwork - authenticated owner only.
+// Images are stored beside the audio object in the existing private bucket.
+app.put("/api/v1/music/jobs/:id/artwork", requireAuth,
+  express.raw({ type: ["image/jpeg", "image/png"], limit: "4mb" }),
+  async (req, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body) || !req.body.length) {
+        return res.status(400).json({ ok: false, error: "Upload a JPEG or PNG cover image." });
+      }
+      const contentType = String(req.headers["content-type"] || "").split(";")[0].toLowerCase();
+      const isJpeg = contentType === "image/jpeg" && req.body.length >= 3 &&
+        req.body[0] === 0xff && req.body[1] === 0xd8 && req.body[2] === 0xff;
+      const isPng = contentType === "image/png" && req.body.length >= 8 &&
+        req.body.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]));
+      if (!isJpeg && !isPng) {
+        return res.status(415).json({ ok: false, error: "The image content does not match JPEG or PNG format." });
+      }
+      const { data: asset, error: assetError } = await supabase.from("music_assets")
+        .select("task_id, user_id, bucket_name, object_path")
+        .eq("task_id", req.params.id).eq("user_id", req.user.id).maybeSingle();
+      if (assetError || !asset) {
+        return res.status(404).json({ ok: false, error: "Saved song not found." });
+      }
+      const extension = isJpeg ? "jpg" : "png";
+      const artworkPath = asset.object_path.replace(/\.[a-z0-9]+$/i, "") + ".cover." + extension;
+      const { error: uploadError } = await supabase.storage.from(asset.bucket_name)
+        .upload(artworkPath, req.body, { contentType, upsert: true });
+      if (uploadError) throw new Error(uploadError.message);
+      const { data: signed, error: signedError } = await supabase.storage.from(asset.bucket_name)
+        .createSignedUrl(artworkPath, 60 * 60);
+      if (signedError || !signed?.signedUrl) throw new Error(signedError?.message || "Could not create artwork URL.");
+      return res.json({ ok: true, artwork_url: signed.signedUrl });
+    } catch (error) {
+      console.error("[ARTWORK] Upload failed:", error.message);
+      return res.status(500).json({ ok: false, error: "Could not save cover artwork." });
+    }
+  }
+);
+
+app.get("/api/v1/music/jobs/:id/artwork", requireAuth, async (req, res) => {
+  try {
+    const { data: asset, error: assetError } = await supabase.from("music_assets")
+      .select("task_id, user_id, bucket_name, object_path")
+      .eq("task_id", req.params.id).eq("user_id", req.user.id).maybeSingle();
+    if (assetError || !asset) {
+      return res.status(404).json({ ok: false, error: "Saved song not found." });
+    }
+    const basePath = asset.object_path.replace(/\.[a-z0-9]+$/i, "");
+    let signedUrl = null;
+    for (const extension of ["jpg", "png"]) {
+      const { data, error } = await supabase.storage.from(asset.bucket_name)
+        .createSignedUrl(basePath + ".cover." + extension, 60 * 60);
+      if (!error && data?.signedUrl) { signedUrl = data.signedUrl; break; }
+    }
+    if (!signedUrl) {
+      return res.status(404).json({ ok: false, error: "No cover artwork has been uploaded." });
+    }
+    return res.json({ ok: true, artwork_url: signedUrl });
+  } catch (error) {
+    console.error("[ARTWORK] Lookup failed:", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load cover artwork." });
+  }
+});
+
 // Download audio - owner only
 app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   try {
