@@ -288,23 +288,25 @@ async function requireAdmin(req, res, next) {
 // Credit Wallet — user may read only their own balances and recent ledger entries.
 app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
   try {
-    const [walletResult, ledgerResult] = await Promise.all([
+    const [walletResult, ledgerResult, costResult] = await Promise.all([
       supabase.from("user_credit_wallets")
         .select("credit_type,plan_balance,purchased_balance,reserved_plan_balance,reserved_purchased_balance,updated_at")
         .eq("user_id", req.user.id),
       supabase.from("credit_ledger")
         .select("id,credit_type,source,plan_delta,purchased_delta,reference_type,reference_id,note,created_at")
-        .eq("user_id", req.user.id).order("created_at", { ascending:false }).limit(50)
+        .eq("user_id", req.user.id).order("created_at", { ascending:false }).limit(50),
+      supabase.from("credit_cost_rules")
+        .select("credit_type,credits_per_unit,is_enabled")
     ]);
-    const missing = [walletResult.error,ledgerResult.error].some(error =>
+    const missing = [walletResult.error,ledgerResult.error,costResult.error].some(error =>
       error && (["42P01","42703"].includes(error.code) || /does not exist|column .* does not exist/i.test(error.message || ""))
     );
     if (missing) return res.status(503).json({
       ok:false,code:"CREDIT_WALLET_MIGRATION_REQUIRED",
       error:"Credit Wallet is not ready yet. The approved database migrations must be reviewed and applied first."
     });
-    if (walletResult.error || ledgerResult.error) {
-      console.error("[CREDIT WALLET] Read failed:",walletResult.error?.message || ledgerResult.error?.message);
+    if (walletResult.error || ledgerResult.error || costResult.error) {
+      console.error("[CREDIT WALLET] Read failed:",walletResult.error?.message || ledgerResult.error?.message || costResult.error?.message);
       return res.status(503).json({ok:false,error:"Could not load your Credit Wallet."});
     }
     const wallets = walletResult.data || [];
@@ -315,6 +317,7 @@ app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
         available_plan_balance:Number(wallet.plan_balance)-Number(wallet.reserved_plan_balance),
         available_purchased_balance:Number(wallet.purchased_balance)-Number(wallet.reserved_purchased_balance)
       })),
+      costs:(costResult.data||[]).filter(item=>item.is_enabled===true),
       ledger:ledgerResult.data || []
     });
   } catch(error) {
