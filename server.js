@@ -277,7 +277,7 @@ app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
         .eq("user_id", req.user.id).order("created_at", { ascending:false }).limit(50)
     ]);
     const missing = [walletResult.error,ledgerResult.error].some(error =>
-      error && (error.code === "42P01" || /does not exist/i.test(error.message || ""))
+      error && (["42P01","42703"].includes(error.code) || /does not exist|column .* does not exist/i.test(error.message || ""))
     );
     if (missing) return res.status(503).json({
       ok:false,code:"CREDIT_WALLET_MIGRATION_REQUIRED",
@@ -311,7 +311,7 @@ app.get("/api/v1/admin/credit-costs", requireAuth, requireAdmin, async (req,res)
       .select("credit_type,credits_per_unit,is_enabled,updated_at,updated_by")
       .order("credit_type");
     if(error) {
-      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
+      if(["42P01","42703"].includes(error.code) || /does not exist|column .* does not exist/i.test(error.message||""))
         return res.status(503).json({ok:false,code:"CREDIT_COST_MIGRATION_REQUIRED",error:"Credit cost settings are not available until the approved wallet migrations are applied."});
       throw error;
     }
