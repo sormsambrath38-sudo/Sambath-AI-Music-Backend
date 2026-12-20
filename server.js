@@ -1342,11 +1342,11 @@ if (typeof music_style !== "string" || !music_style.trim()) {
     const detectedLanguage = requestedLanguage !== "auto"
       ? requestedLanguage
       : Object.entries(languagePattern).find(([code, pattern]) => pattern.test(lyrics))?.[0] || "unknown";
-    const supportedLanguageCodes = new Set(["auto","unknown","km","en","th","zh","ja","ko","vi","es","fr"]);
+    const supportedLanguageCodes = new Set(["auto","unknown","km","en","th","zh","ja","ko","vi","es","fr","pt","id","hi","ar","de","it"]);
     if (!supportedLanguageCodes.has(detectedLanguage)) {
       return res.status(400).json({ ok: false, error: "Unsupported vocal_language selection" });
     }
-    const languageNames = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", unknown: "the language of the supplied lyrics" };
+    const languageNames = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", pt: "Portuguese", id: "Indonesian", hi: "Hindi", ar: "Arabic", de: "German", it: "Italian", unknown: "the language of the supplied lyrics" };
     const vocalLanguage = detectedLanguage === "auto" ? "unknown" : detectedLanguage;
     const prompt = [
       styleDirections[music_style.trim()] || music_style.trim(),
@@ -2249,8 +2249,8 @@ function communityDisplayName(req) {
   const email = String(req.user?.email || "").trim();
   return (email ? email.split("@")[0] : "SAMBATH AI MUSIC MEMBER").slice(0, 80);
 }
-function communityText(value, max) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+function communityText(value) {
+  return typeof value === "string" ? value.trim() : "";
 }
 async function communityPostVisible(postId, userId) {
   const { data, error } = await supabase.from("community_posts")
@@ -2296,10 +2296,11 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
 
 app.post("/api/v1/community/posts", requireAuth, async (req, res) => {
   try {
-    const body = communityText(req.body?.body, 5000);
+    const body = communityText(req.body?.body);
     const visibility = req.body?.visibility === "private" ? "private" : "public";
     const songTaskId = req.body?.song_task_id ? String(req.body.song_task_id).trim().slice(0, 200) : null;
     if (!body) return res.status(400).json({ ok:false, error:"Write something before publishing." });
+    if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long (maximum 5,000 characters)." });
     if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long (maximum 5,000 characters)." });
     if (songTaskId) {
       const { data: song, error: songError } = await supabase.from("music_jobs")
@@ -2394,8 +2395,9 @@ app.get("/api/v1/community/posts/:postId/comments", requireAuth, async (req, res
 
 app.post("/api/v1/community/posts/:postId/comments", requireAuth, async (req, res) => {
   try {
-    const body = communityText(req.body?.body, 2000);
+    const body = communityText(req.body?.body);
     if (!body) return res.status(400).json({ ok:false, error:"Comment text is required." });
+    if (body.length > 2000) return res.status(400).json({ ok:false, error:"Comment is too long (maximum 2,000 characters)." });
     const post = await communityPostVisible(req.params.postId, req.user.id);
     if (!post) return res.status(404).json({ ok:false, error:"Post not found." });
     const { data, error } = await supabase.from("community_comments").insert({
@@ -2436,6 +2438,8 @@ app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
     const allowed = new Set(["spam","harassment","hate","sexual","violence","copyright","other"]);
     const postId = req.body?.post_id || null;
     const commentId = req.body?.comment_id || null;
+    const reportDetails = communityText(req.body?.details);
+    if (reportDetails.length > 1000) return res.status(400).json({ ok:false, error:"Report details are too long (maximum 1,000 characters)." });
     if (!allowed.has(reason) || Boolean(postId) === Boolean(commentId)) {
       return res.status(400).json({ ok:false, error:"Choose one post or comment and a valid report reason." });
     }
@@ -2447,7 +2451,7 @@ app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
     }
     const { data, error } = await supabase.from("community_reports").insert({
       reporter_id:req.user.id, post_id:postId, comment_id:commentId, reason,
-      details:communityText(req.body?.details, 1000)
+      details:communityText(req.body?.details)
     }).select("id,status,created_at").single();
     if (error) throw error;
     return res.status(201).json({ ok:true, report:data });
