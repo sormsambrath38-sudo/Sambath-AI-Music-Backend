@@ -28,9 +28,6 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "2mb" }));
 
 const PORT = process.env.PORT || 3000;
-const ACE_URL = (process.env.ACE_STEP_API_URL || "").replace(/\/+$/, "");
-const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
-
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 
@@ -56,82 +53,6 @@ const supabase = supabaseReady
       }
     })
   : null;
-
-function aceHeaders() {
-  return {
-    "Content-Type": "application/json",
-    ...(ACE_KEY ? { Authorization: `Bearer ${ACE_KEY}` } : {})
-  };
-}
-
-async function aceRequest(path, options = {}) {
-  if (!ACE_URL) {
-    const error = new Error("ACE_STEP_API_URL is not configured on the backend.");
-    error.code = "ACE_STEP_NOT_CONFIGURED";
-    throw error;
-  }
-
-  let providerHost = "unknown";
-  try {
-    providerHost = new URL(ACE_URL).host;
-  } catch {}
-
-  console.log("[ACE PROVIDER] Request started:", {
-    host: providerHost,
-    path,
-    method: options.method || "GET"
-  });
-
-  const response = await fetch(`${ACE_URL}${path}`, {
-    ...options,
-    headers: {
-      ...aceHeaders(),
-      ...(options.headers || {})
-    }
-  });
-
-  const contentType = response.headers.get("content-type") || "unknown";
-  const text = await response.text();
-  let data = null;
-
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {}
-
-  if (!response.ok || !data || typeof data !== "object" || data.code >= 400) {
-    const bodyExcerpt = String(text || "").replace(/\s+/g, " ").slice(0, 500);
-    console.error("[ACE PROVIDER] Request failed:", {
-      host: providerHost,
-      path,
-      status: response.status,
-      contentType,
-      responseBodyExcerpt: bodyExcerpt
-    });
-
-    const error = new Error(
-      response.status === 404
-        ? "ACE-Step endpoint returned HTTP 404. Check the RunPod proxy URL and port configured in Render."
-        : !data
-          ? `ACE-Step returned a non-JSON response (HTTP ${response.status}, ${contentType}).`
-          : data.error || data.detail || `ACE-Step request failed (HTTP ${response.status}).`
-    );
-    error.code = response.status === 404
-      ? "ACE_STEP_ENDPOINT_NOT_FOUND"
-      : !data
-        ? "ACE_STEP_INVALID_RESPONSE"
-        : data.code || "ACE_STEP_REQUEST_FAILED";
-    error.providerStatus = response.status;
-    throw error;
-  }
-
-  console.log("[ACE PROVIDER] Request completed successfully:", {
-    host: providerHost,
-    path,
-    status: response.status
-  });
-
-  return data;
-}
 
 // AI generation usage telemetry. This records timings only; it does not set prices or deduct credits.
 async function recordAiGenerationAccepted({
@@ -1471,106 +1392,6 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       return res.status(202).json({ ok:true, job_id:localTaskId, provider:"heartmula", status:heartData.data.status || "pending", title:title.trim(), metadata_saved:true, version_number:1, provider_credits:10 });
     }
 
-    const payload = {
-      prompt,
-      lyrics: instrumental ? "" : lyrics,
-      vocal_language: vocalLanguage,
-      thinking: true,
-      use_format: true,
-      inference_steps: 8,
-      audio_duration: durationSeconds,
-      bpm,
-      model: "acestep-v15-turbo"
-    };
-
-    const generationRequestStartedAt = new Date().toISOString();
-    const result = await aceRequest("/release_task", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    });
-
-    const task = result.data || {};
-
-    if (!task.task_id) {
-      throw new Error("ACE-Step did not return a task ID");
-    }
-
-    // ==========================================
-    // CREATE MUSIC JOB + METADATA + ORIGINAL V1
-    // SINGLE DATABASE TRANSACTION
-    // ==========================================
-
-    const { data: createResult, error: createError } =
-      await supabase.rpc(
-        "create_music_job_with_metadata",
-        {
-          p_task_id: task.task_id,
-          p_user_id: req.user.id,
-          p_title: title.trim(),
-          p_lyrics: instrumental ? "" : lyrics,
-          p_song_description: song_description.trim(),
-          p_vocal: vocal,
-          p_mood: mood.trim(),
-          p_music_style: music_style.trim(),
-          p_tempo: bpm,
-          p_instrumental: instrumental
-        }
-      );
-
-    if (createError) {
-      console.error(
-        "[MUSIC JOB TRANSACTION] Save failed:",
-        createError.message,
-        "Task:",
-        task.task_id
-      );
-
-      return res.status(500).json({
-        ok: false,
-        error: "MUSIC_JOB_DATABASE_SAVE_FAILED",
-        job_id: task.task_id,
-        message: "Music task was created by the provider, but database saving failed. Please do not generate again."
-      });
-    }
-
-    if (!createResult || createResult.ok !== true) {
-      console.error(
-        "[MUSIC JOB TRANSACTION] Save was not confirmed:",
-        task.task_id
-      );
-
-      return res.status(500).json({
-        ok: false,
-        error: "MUSIC_JOB_DATABASE_SAVE_NOT_CONFIRMED",
-        job_id: task.task_id,
-        message: "Database did not confirm saving. Please do not generate again."
-      });
-    }
-
-    await recordAiGenerationAccepted({
-      taskId: task.task_id,
-      userId: req.user.id,
-      model: payload.model,
-      gpuType: process.env.RUNPOD_GPU_TYPE || null,
-      requestedDurationSeconds: durationSeconds,
-      inferenceSteps: payload.inference_steps,
-      thinking: payload.thinking,
-      requestStartedAt: generationRequestStartedAt
-    });
-
-    console.log(
-      "[MUSIC JOB TRANSACTION] Job + Metadata + Original Version 1 saved:",
-      task.task_id
-    );
-
-    return res.status(202).json({
-      ok: true,
-      job_id: task.task_id,
-      status: "queued",
-      title: title.trim(),
-      metadata_saved: true,
-      version_number: 1
-    });
 
   } catch (error) {
     console.error("[MUSIC GENERATE ERROR]", {
@@ -1579,14 +1400,8 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       message: error.message
     });
 
-    const code = error.code || "MUSIC_GENERATION_FAILED";
-    const userMessage = code === "ACE_STEP_ENDPOINT_NOT_FOUND"
-      ? "Music generation service is temporarily unavailable. The server administrator must verify the ACE-Step RunPod endpoint."
-      : code === "ACE_STEP_NOT_CONFIGURED"
-        ? "Music generation is not configured on the server yet."
-        : code === "ACE_STEP_INVALID_RESPONSE"
-          ? "Music generation service returned an unexpected response. Please try again later."
-          : "Music generation could not be started. Please try again later.";
+    const code = error.code || "HEARTMULA_GENERATION_FAILED";
+    const userMessage = "HeartMuLa could not start the song. Please check the provider account and try again later.";
 
     return res.status(502).json({
       ok: false,
