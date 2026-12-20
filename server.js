@@ -1640,9 +1640,9 @@ app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
       .select("id").eq("id", postId).maybeSingle();
     if (postError) return communityError(res, postError, "Could not submit report.");
     if (!post) return res.status(404).json({ ok: false, error: "Post not found." });
-    const { error } = await supabase.from("community_reports").insert({
+    const { error } = await supabase.from("community_reports").upsert({
       post_id: postId, reporter_user_id: req.user.id, reason
-    });
+    }, { onConflict: "post_id,reporter_user_id", ignoreDuplicates: true });
     if (error) return communityError(res, error, "Could not submit report.");
     return res.status(201).json({ ok: true, message: "Report submitted." });
   } catch (error) {
