@@ -582,14 +582,20 @@ app.patch(
 app.get("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) => {
   try {
     const period = String(req.query.period || "30d");
-    const days = period === "7d" ? 7 : period === "90d" ? 90 : period === "all" ? null : 30;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Phnom_Penh", year: "numeric", month: "2-digit", day: "2-digit"
+    }).formatToParts(new Date()).reduce((out,p)=>{out[p.type]=p.value;return out;},{});
+    let from = null;
+    if (period === "today") from = new Date(parts.year+"-"+parts.month+"-"+parts.day+"T00:00:00+07:00");
+    else if (period === "month") from = new Date(parts.year+"-"+parts.month+"-01T00:00:00+07:00");
+    else if (period === "7d") from = new Date(Date.now()-7*86400000);
+    else if (period === "90d") from = new Date(Date.now()-90*86400000);
+    else if (period === "all" || period === "30d") from = period === "all" ? null : new Date(Date.now()-30*86400000);
+    else return res.status(400).json({ok:false,error:"Unsupported finance period."});
     let query = supabase.from("admin_financial_entries")
       .select("id,entry_type,category,amount_usd,currency,description,source,occurred_at,created_at")
       .order("occurred_at", { ascending: false }).limit(1000);
-    if (days !== null) {
-      const since = new Date(Date.now() - days * 86400000).toISOString();
-      query = query.gte("occurred_at", since);
-    }
+    if (from) query = query.gte("occurred_at", from.toISOString());
     const { data, error } = await query;
     if (error) {
       if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
