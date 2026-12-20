@@ -65,10 +65,21 @@ function aceHeaders() {
 
 async function aceRequest(path, options = {}) {
   if (!ACE_URL) {
-    throw new Error("ACE_STEP_API_URL is not configured");
+    const error = new Error("ACE_STEP_API_URL is not configured on the backend.");
+    error.code = "ACE_STEP_NOT_CONFIGURED";
+    throw error;
   }
 
-  console.log("[MP3 DIAG] ACE fetch started:", path);
+  let providerHost = "unknown";
+  try {
+    providerHost = new URL(ACE_URL).host;
+  } catch {}
+
+  console.log("[ACE PROVIDER] Request started:", {
+    host: providerHost,
+    path,
+    method: options.method || "GET"
+  });
 
   const response = await fetch(`${ACE_URL}${path}`, {
     ...options,
@@ -78,29 +89,45 @@ async function aceRequest(path, options = {}) {
     }
   });
 
-  console.log("[MP3 DIAG] ACE HTTP response:", response.status);
-
+  const contentType = response.headers.get("content-type") || "unknown";
   const text = await response.text();
+  let data = null;
 
-  console.log("[MP3 DIAG] ACE response body length:", text.length);
-
-  let data;
   try {
-    data = JSON.parse(text);
-  } catch (parseError) {
-    console.error("[MP3 DIAG] ACE JSON parse failed:", parseError.message);
-    throw new Error(`ACE-Step returned invalid JSON (${response.status})`);
-  }
+    data = text ? JSON.parse(text) : null;
+  } catch {}
 
-  if (!response.ok || data.code >= 400) {
-    throw new Error(
-      data.error ||
-      data.detail ||
-      `ACE-Step request failed (${response.status})`
+  if (!response.ok || !data || typeof data !== "object" || data.code >= 400) {
+    const bodyExcerpt = String(text || "").replace(/\s+/g, " ").slice(0, 500);
+    console.error("[ACE PROVIDER] Request failed:", {
+      host: providerHost,
+      path,
+      status: response.status,
+      contentType,
+      responseBodyExcerpt: bodyExcerpt
+    });
+
+    const error = new Error(
+      response.status === 404
+        ? "ACE-Step endpoint returned HTTP 404. Check the RunPod proxy URL and port configured in Render."
+        : !data
+          ? `ACE-Step returned a non-JSON response (HTTP ${response.status}, ${contentType}).`
+          : data.error || data.detail || `ACE-Step request failed (HTTP ${response.status}).`
     );
+    error.code = response.status === 404
+      ? "ACE_STEP_ENDPOINT_NOT_FOUND"
+      : !data
+        ? "ACE_STEP_INVALID_RESPONSE"
+        : data.code || "ACE_STEP_REQUEST_FAILED";
+    error.providerStatus = response.status;
+    throw error;
   }
 
-  console.log("[MP3 DIAG] ACE request completed successfully");
+  console.log("[ACE PROVIDER] Request completed successfully:", {
+    host: providerHost,
+    path,
+    status: response.status
+  });
 
   return data;
 }
@@ -1181,7 +1208,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       vocalDescription,
       `Sing naturally in ${languageNames[vocalLanguage] || "the requested language"}; preserve the original lyrics exactly; use human-like breaths, phrasing, dynamics and emotional expression; articulate every word clearly; avoid robotic or flat delivery`,
       `Tempo ${bpm} BPM`,
-      "Create an original composition and arrangement. Do not reproduce, interpolate, imitate, or closely resemble any existing copyrighted song, melody, recording, or identifiable artist performance."
+      "Create an original composition and arrangement. Do not reproduce, interpolate, imitate, or closely resemble any existing copyrighted song, melody, recording, or identifiable artist performance.",
       `Section-aware vocal delivery guide: ${buildVocalSectionGuide(lyrics)}. Keep the supplied lyrics unchanged; vary phrasing and dynamics by section without adding, deleting or rewriting words.`
     ].filter(Boolean).join(", ");
 
@@ -1275,11 +1302,25 @@ if (typeof music_style !== "string" || !music_style.trim()) {
     });
 
   } catch (error) {
-    console.error("[MUSIC GENERATE ERROR]", error);
+    console.error("[MUSIC GENERATE ERROR]", {
+      code: error.code || "MUSIC_GENERATION_FAILED",
+      providerStatus: error.providerStatus || null,
+      message: error.message
+    });
+
+    const code = error.code || "MUSIC_GENERATION_FAILED";
+    const userMessage = code === "ACE_STEP_ENDPOINT_NOT_FOUND"
+      ? "Music generation service is temporarily unavailable. The server administrator must verify the ACE-Step RunPod endpoint."
+      : code === "ACE_STEP_NOT_CONFIGURED"
+        ? "Music generation is not configured on the server yet."
+        : code === "ACE_STEP_INVALID_RESPONSE"
+          ? "Music generation service returned an unexpected response. Please try again later."
+          : "Music generation could not be started. Please try again later.";
 
     return res.status(502).json({
       ok: false,
-      error: error.message
+      code,
+      error: userMessage
     });
   }
 });
