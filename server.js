@@ -1167,6 +1167,22 @@ app.get("/api/v1/billing/payway/status", requireAuth, (req, res) => {
 
 // Music provider readiness and HeartMuLa account check.
 // GET /providers is read-only; GET /heartmula/account does not spend credits.
+function estimateHeartMuLaDurationSeconds(lyrics) {
+  const source = String(lyrics || "").trim();
+  if (!source) return 60;
+  const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean).length;
+  let words = 0;
+  try {
+    if (typeof Intl.Segmenter === "function") {
+      const segmenter = new Intl.Segmenter("km", { granularity: "word" });
+      words = Array.from(segmenter.segment(source)).filter(part => part.isWordLike).length;
+    }
+  } catch {}
+  if (!words) words = source.split(/\s+/).filter(Boolean).length;
+  const estimatedSingingSeconds = Math.max(lines * 5.2, words * 1.7);
+  return Math.min(360, Math.max(60, Math.ceil((estimatedSingingSeconds + 30) / 30) * 30));
+}
+
 const HEARTMULA_API_URL = "https://api.heartmula.com";
 const HEARTMULA_API_KEY = process.env.HEARTMULA_API_KEY || "";
 
@@ -1174,12 +1190,6 @@ app.get("/api/v1/music/providers", requireAuth, (req, res) => {
   return res.json({
     ok: true,
     providers: [
-      {
-        id: "ace-step",
-        name: "ACE-Step",
-        configured: Boolean(ACE_URL),
-        role: "Existing music generation provider"
-      },
       {
         id: "heartmula",
         name: "HeartMuLa",
@@ -1249,7 +1259,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   duration_seconds = 180,
   instrumental = false,
   rights_confirmed = false,
-  provider: rawProvider = "ace-step"
+  provider: rawProvider = "heartmula"
 } = req.body || {};
 const vocal = String(rawVocal).trim().toLowerCase();
 const provider = String(rawProvider).trim().toLowerCase();
@@ -1293,10 +1303,11 @@ const provider = String(rawProvider).trim().toLowerCase();
       });
     }
 
-    const durationSeconds = Number(duration_seconds);
-    if (!Number.isInteger(durationSeconds) || durationSeconds < 120 || durationSeconds > 600) {
-      return res.status(400).json({ ok: false, error: "duration_seconds must be a whole number between 120 and 600" });
+    const requestedDurationSeconds = Number(duration_seconds);
+    if (!Number.isInteger(requestedDurationSeconds) || requestedDurationSeconds < 0 || requestedDurationSeconds > 360) {
+      return res.status(400).json({ ok: false, error: "duration_seconds must be 0 (AI Auto) or a whole number up to 360 seconds for HeartMuLa." });
     }
+    const durationSeconds = requestedDurationSeconds || estimateHeartMuLaDurationSeconds(lyrics);
 
     const bpm = Number(tempo);
     
@@ -1402,7 +1413,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       `Section-aware vocal delivery guide: ${buildVocalSectionGuide(lyrics)}. Keep the supplied lyrics unchanged; vary phrasing and dynamics by section without adding, deleting or rewriting words.`
     ].filter(Boolean).join(", ");
 
-    if (!["ace-step","heartmula"].includes(provider)) return res.status(400).json({ ok:false, error:"Unsupported music provider selection." });
+    if (provider !== "heartmula") return res.status(400).json({ ok:false, code:"UNSUPPORTED_MUSIC_PROVIDER", error:"SAMBATH AI MUSIC now uses HeartMuLa only." });
 
     if (provider === "heartmula") {
       if (!HEARTMULA_API_KEY) return res.status(503).json({ ok:false, code:"HEARTMULA_NOT_CONFIGURED", error:"HeartMuLa is not configured on the server." });
@@ -1416,6 +1427,8 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         song_description.trim(),
         vocalDescription,
         "Sing in " + (languageNames[vocalLanguage] || "the language of the supplied lyrics") + " with clear natural pronunciation.",
+        vocalLanguage === "km" ? "IMPORTANT: The supplied lyrics are Khmer. Sing the Khmer script exactly as written. Do not translate, transliterate, replace, or pronounce the lyrics as Thai. Preserve every Khmer word and line in the original order." : "",
+        "Use the supplied lyrics as the only sung words. Do not invent or substitute lyrics.",
         "Tempo " + bpm + " BPM."
       ].filter(Boolean).join(", ").slice(0,2000);
       const idempotencyKey = String(req.get("Idempotency-Key") || crypto.randomUUID());
