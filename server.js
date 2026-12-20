@@ -1317,6 +1317,9 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       }
       const reservationId=reservationResult.reservation_id;
       if(!reservationId) return res.status(503).json({ok:false,code:"CREDIT_RESERVATION_ID_MISSING",error:"Credit reservation could not be confirmed. No music request was sent."});
+      if(!["reserved","settled"].includes(reservationResult.status)){
+        return res.status(409).json({ok:false,code:"IDEMPOTENCY_KEY_CLOSED",error:"This generation request was already closed. Start a new request to try again."});
+      }
       const generationRequestStartedAt = new Date().toISOString();
       const heartResponse = await heartMuLaFetch("/v1/generate", {
         method:"POST",
