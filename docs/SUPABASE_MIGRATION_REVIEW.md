@@ -17,10 +17,11 @@ Do not run the full set blindly. `CREATE TABLE IF NOT EXISTS` does not reconcile
 1. `20261220110000_subscription_payments.sql` — creates subscription plan, subscription, payment transaction, encrypted PayWay credential and webhook tables.
 2. `20261220120000_admin_financial_entries.sql` — manual admin finance ledger.
 3. `20261220150000_admin_security_events.sql` — backend-only admin audit events.
-4. `20261220200000_community_feed.sql` — posts, likes, comments, reports and user blocks.
-5. `20261220213000_account_media_storage.sql` — public profile avatar/cover storage bucket and owner-write policies.
-6. `20261220230000_credit_wallets_and_plan_allowances.sql` — extends the subscription plan interval constraint and adds separate credit wallets/ledger. It depends on `subscription_plans` from step 1.
-7. `20261220235900_ai_generation_usage_metering.sql` — private generation timing telemetry.
+4. `20261220180000_music_job_provider_tasks.sql` — private mapping between local SAMBATH job IDs and external provider task IDs.
+5. `20261220200000_community_feed.sql` — posts, likes, comments, reports and user blocks.
+6. `20261220213000_account_media_storage.sql` — public profile avatar/cover storage bucket and owner-write policies.
+7. `20261220230000_credit_wallets_and_plan_allowances.sql` — extends the subscription plan interval constraint and adds separate credit wallets/ledger. It depends on `subscription_plans` from step 1.
+8. `20261220235900_ai_generation_usage_metering.sql` — private generation timing telemetry.
 
 The subscription migration filename was normalized to the standard 14-digit timestamp so it sorts before the credit-wallet migration.
 
@@ -35,7 +36,7 @@ The subscription migration filename was normalized to the standard 14-digit time
 
 ## Important capabilities still not production-ready
 
-- HeartMuLa account readiness is checked, but the music-generation route in this branch still submits generation tasks to ACE-Step. HeartMuLa generation, task polling and private audio persistence need a separate provider integration and test.
+- HeartMuLa generation, task polling and private MP3 persistence are now implemented in the source branch behind an explicit provider choice. This is not production-verified: it requires the provider-task mapping migration, a valid HeartMuLa API plan/key, a read-only account check, and one owner-approved real generation test. Each HeartMuLa song uses 10 credits from the connected HeartMuLa account; failed tasks are subject to the provider's refund rules. ACE-Step remains available.
 - ABA PayWay is only a readiness/status foundation. Checkout and recurring billing are intentionally disabled; no payment route activates subscriptions or adds credits.
 - Credit wallet tables are schema foundation only. The current generation flow has not been switched to atomic wallet reservation/settlement/refund. Do not publish plan allowances or charge customers until the pricing model and RPC integration are reviewed.
 - Community block and moderation endpoints require the Community migration to exist. The UI must be deployed only together with the matching backend release.
