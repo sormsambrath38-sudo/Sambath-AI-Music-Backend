@@ -675,29 +675,75 @@ if (typeof music_style !== "string" || !music_style.trim()) {
     const vocalDescription = {
       male: "solo male lead vocal",
       female: "solo female lead vocal",
-      duet: "male and female duet vocals"
+      duet: "male and female duet vocals with balanced alternating lines and harmonized chorus"
     }[vocal] || "solo male lead vocal";
-    
+
     if (typeof song_description !== "string") {
-  return res.status(400).json({
-    ok: false,
-    error: "song_description must be a string"
-  });
-}
+      return res.status(400).json({ ok: false, error: "song_description must be a string" });
+    }
+
+    const styleDirections = {
+      "Khmer Emotional Pop": "emotional contemporary pop arrangement, expressive melodic lead vocal, natural phrasing",
+      "Dance Pop / EDM": "energetic dance-pop and EDM production, driving four-on-the-floor beat, bright synth hooks, rhythmic confident vocal delivery",
+      "Upbeat Party / Club": "high-energy party club anthem, punchy bass, lively percussion, catchy chantable chorus, joyful powerful vocals",
+      "Romantic Pop": "warm romantic pop, intimate close vocal in verses, tender expressive chorus, gentle melodic phrasing",
+      "Acoustic Ballad": "intimate acoustic ballad, organic guitar or piano, spacious arrangement, delicate human vocal dynamics",
+      "Rainy Bar / Blues": "late-night blues ballad, expressive soulful vocal bends, blues guitar, warm piano, restrained drums",
+      "Pop Rock": "dynamic pop rock, live drums, electric guitars, strong melodic chorus, energetic expressive singing",
+      "Hard Rock": "powerful hard rock band, distorted electric guitars, driving drums, bold gritty lead vocal",
+      "Hip-Hop / Rap": "modern hip-hop groove, clear rhythmic rap flow, precise syllable timing, strong beat and memorable hook",
+      "R&B / Soul": "smooth R&B and soul arrangement, rich harmonies, expressive melisma used tastefully, intimate groove",
+      "Traditional / Folk": "organic traditional folk arrangement, culturally respectful acoustic instruments, natural unforced vocal phrasing",
+      "Country": "storytelling country song, acoustic guitar, steady rhythm, warm conversational vocal delivery",
+      "Reggae": "laid-back reggae groove, offbeat guitar and bass, relaxed rhythmic vocal phrasing",
+      "Jazz": "warm jazz ensemble, expressive phrasing, tasteful improvisational feel, natural swing",
+      "Cinematic / Orchestral": "cinematic orchestral arrangement, emotional build, expressive vocal performance, dramatic dynamics"
+    };
+    const moodDirections = {
+      auto: "interpret the emotional arc of the lyrics and shape the vocal delivery to the meaning of each section; do not force sadness",
+      joyful: "joyful bright uplifting emotion, smiling energetic vocal tone",
+      romantic: "tender affectionate intimate emotion, warm gentle vocal tone",
+      sad: "heartbroken vulnerable restrained emotion, intimate soft verses and emotionally released chorus",
+      nostalgic: "wistful reflective longing, gentle bittersweet vocal expression",
+      hopeful: "hopeful resilient uplifting emotion, gradually rising energy and confident chorus",
+      angry: "intense defiant emotion, forceful rhythmic delivery without unintelligible shouting",
+      confident: "bold self-assured empowering emotion, clear strong projection",
+      playful: "playful lighthearted expressive delivery, lively rhythmic phrasing",
+      dark: "moody mysterious restrained tension, deep atmospheric vocal expression"
+    };
+    const moodKey = String(mood).trim().toLowerCase();
+    const languagePattern = {
+      km: /[\u1780-\u17FF]/,
+      th: /[\u0E00-\u0E7F]/,
+      zh: /[\u4E00-\u9FFF]/,
+      ja: /[\u3040-\u30FF]/,
+      ko: /[\uAC00-\uD7AF]/,
+      vi: /[ăâđêôơưĂÂĐÊÔƠƯ]/,
+      en: /[A-Za-z]/
+    };
+    const requestedLanguage = String(req.body?.vocal_language || "auto").toLowerCase();
+    const detectedLanguage = requestedLanguage !== "auto"
+      ? requestedLanguage
+      : Object.entries(languagePattern).find(([code, pattern]) => pattern.test(lyrics))?.[0] || "unknown";
+    const supportedLanguageCodes = new Set(["auto","unknown","km","en","th","zh","ja","ko","vi","es","fr"]);
+    if (!supportedLanguageCodes.has(detectedLanguage)) {
+      return res.status(400).json({ ok: false, error: "Unsupported vocal_language selection" });
+    }
+    const languageNames = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", unknown: "the language of the supplied lyrics" };
+    const vocalLanguage = detectedLanguage === "auto" ? "unknown" : detectedLanguage;
     const prompt = [
-  music_style.trim(),
-  song_description.trim(),
-  `${mood.trim()} emotional mood`,
-  vocalDescription,
-  "Khmer music",
-  "clear singing voice",
-  `Tempo ${bpm} BPM`
-].filter(Boolean).join(", ");
+      styleDirections[music_style.trim()] || music_style.trim(),
+      moodDirections[moodKey] || `${mood.trim()} emotional character`,
+      song_description.trim(),
+      vocalDescription,
+      `Sing naturally in ${languageNames[vocalLanguage] || "the requested language"}; preserve the original lyrics exactly; use human-like breaths, phrasing, dynamics and emotional expression; articulate every word clearly; avoid robotic or flat delivery`,
+      `Tempo ${bpm} BPM`
+    ].filter(Boolean).join(", ");
 
     const payload = {
       prompt,
       lyrics: instrumental ? "" : lyrics,
-      vocal_language: "unknown",
+      vocal_language: vocalLanguage,
       thinking: true,
       use_format: true,
       inference_steps: 8,
