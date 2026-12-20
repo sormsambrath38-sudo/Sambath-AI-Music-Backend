@@ -265,6 +265,108 @@ async function requireAdmin(req, res, next) {
   await writeAdminSecurityEvent("admin_access_granted", req, { aal:req.user?.aal || "aal1" });
   next();
 }
+// Credit Wallet — user may read only their own balances and recent ledger entries.
+app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
+  try {
+    const [walletResult, ledgerResult] = await Promise.all([
+      supabase.from("user_credit_wallets")
+        .select("credit_type,plan_balance,purchased_balance,reserved_plan_balance,reserved_purchased_balance,updated_at")
+        .eq("user_id", req.user.id),
+      supabase.from("credit_ledger")
+        .select("id,credit_type,source,plan_delta,purchased_delta,reference_type,reference_id,note,created_at")
+        .eq("user_id", req.user.id).order("created_at", { ascending:false }).limit(50)
+    ]);
+    const missing = [walletResult.error,ledgerResult.error].some(error =>
+      error && (error.code === "42P01" || /does not exist/i.test(error.message || ""))
+    );
+    if (missing) return res.status(503).json({
+      ok:false,code:"CREDIT_WALLET_MIGRATION_REQUIRED",
+      error:"Credit Wallet is not ready yet. The approved database migrations must be reviewed and applied first."
+    });
+    if (walletResult.error || ledgerResult.error) {
+      console.error("[CREDIT WALLET] Read failed:",walletResult.error?.message || ledgerResult.error?.message);
+      return res.status(503).json({ok:false,error:"Could not load your Credit Wallet."});
+    }
+    const wallets = walletResult.data || [];
+    return res.json({
+      ok:true,
+      wallets:wallets.map(wallet=>({
+        ...wallet,
+        available_plan_balance:Number(wallet.plan_balance)-Number(wallet.reserved_plan_balance),
+        available_purchased_balance:Number(wallet.purchased_balance)-Number(wallet.reserved_purchased_balance)
+      })),
+      ledger:ledgerResult.data || []
+    });
+  } catch(error) {
+    console.error("[CREDIT WALLET] Request failed:",error.message);
+    return res.status(500).json({ok:false,error:"Could not load your Credit Wallet."});
+  }
+});
+
+// Owner-only credit cost configuration. No defaults are seeded; the owner must
+// explicitly choose each service cost before reservations can be accepted.
+app.get("/api/v1/admin/credit-costs", requireAuth, requireAdmin, async (req,res)=>{
+  try {
+    const {data,error}=await supabase.from("credit_cost_rules")
+      .select("credit_type,credits_per_unit,is_enabled,updated_at,updated_by")
+      .order("credit_type");
+    if(error) {
+      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"CREDIT_COST_MIGRATION_REQUIRED",error:"Credit cost settings are not available until the approved wallet migrations are applied."});
+      throw error;
+    }
+    return res.json({ok:true,costs:data||[],note:"No service costs are preconfigured. Configure each cost deliberately before enabling credit deductions."});
+  } catch(error) {
+    console.error("[ADMIN CREDIT COSTS]",error.message);
+    return res.status(500).json({ok:false,error:"Could not load credit cost settings."});
+  }
+});
+
+app.put("/api/v1/admin/credit-costs/:creditType", requireAuth, requireAdmin, async(req,res)=>{
+  try {
+    const creditType=String(req.params.creditType||"");
+    const credits=Number(req.body?.credits_per_unit);
+    const enabled=req.body?.is_enabled;
+    if(!["generation","download","song_doctor"].includes(creditType) ||
+       !Number.isSafeInteger(credits) || credits<1 || credits>100000000 ||
+       typeof enabled!=="boolean") {
+      return res.status(400).json({ok:false,error:"Provide a valid credit type, positive whole-number cost, and enabled boolean."});
+    }
+    const {data,error}=await supabase.from("credit_cost_rules").upsert({
+      credit_type:creditType,credits_per_unit:credits,is_enabled:enabled,
+      updated_at:new Date().toISOString(),updated_by:req.user.id
+    },{onConflict:"credit_type"}).select("credit_type,credits_per_unit,is_enabled,updated_at,updated_by").single();
+    if(error) {
+      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"CREDIT_COST_MIGRATION_REQUIRED",error:"Credit cost settings are not available until the approved wallet migrations are applied."});
+      throw error;
+    }
+    await writeAdminSecurityEvent("admin_credit_cost_updated",req,{credit_type:creditType,credits_per_unit:credits,is_enabled:enabled});
+    return res.json({ok:true,cost:data});
+  } catch(error) {
+    console.error("[ADMIN CREDIT COSTS] Update failed:",error.message);
+    return res.status(500).json({ok:false,error:"Could not update credit cost settings."});
+  }
+});
+
+// Membership plan catalog — only explicitly activated plans are visible to users.
+app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
+  try {
+    const {data,error}=await supabase.from("subscription_plans")
+      .select("id,code,display_name,billing_interval,amount,currency,generation_credits_per_cycle,download_credits_per_cycle,song_doctor_credits_per_cycle,plan_features")
+      .eq("is_active",true).order("amount",{ascending:true});
+    if(error) {
+      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet."});
+      throw error;
+    }
+    return res.json({ok:true,plans:data||[],note:"Plan prices and allowances are owner-configured; no plans are activated by default."});
+  } catch(error) {
+    console.error("[MEMBERSHIP PLANS]",error.message);
+    return res.status(500).json({ok:false,error:"Could not load membership plans."});
+  }
+});
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
