@@ -862,23 +862,27 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
       return res.status(503).json({ ok: false, code: "AI_PROVIDER_NOT_CONFIGURED", error: "AI writing and review provider is not configured on the server." });
     }
     const body = req.body || {};
-    const fields = ["story", "lyrics", "song_description", "language", "structure", "mood", "music_style", "vocal", "instruments", "goal", "title"];
+    const fields = ["story", "lyrics", "song_description", "language", "singing_language", "structure", "mood", "music_style", "vocal", "instruments", "tempo", "goal", "title"];
     for (const name of fields) {
       if (body[name] !== undefined && typeof body[name] !== "string") return res.status(400).json({ ok: false, error: name + " must be text." });
       if (typeof body[name] === "string" && body[name].length > 12000) return res.status(413).json({ ok: false, error: name + " is too long." });
     }
     const action = body.action;
-    const allowed = ["lyrics_guide", "generate_lyrics", "generate_description", "review_lyrics", "companion"];
+    const allowed = ["lyrics_guide", "generate_lyrics", "generate_description", "review_lyrics", "companion", "hook_improvement", "vocal_direction"];
     if (!allowed.includes(action)) return res.status(400).json({ ok: false, error: "Unsupported assistant action." });
     const story = body.story || "", lyrics = body.lyrics || "", desc = body.song_description || "";
     const language = body.language || "Khmer";
     if (action === "generate_lyrics" && !story.trim()) return res.status(400).json({ ok: false, error: "Please describe the story first." });
     if (action === "review_lyrics" && !lyrics.trim()) return res.status(400).json({ ok: false, error: "Please provide lyrics to review." });
+    if ((action === "hook_improvement" || action === "vocal_direction") && !lyrics.trim()) return res.status(400).json({ ok: false, error: "Please provide lyrics before requesting this analysis." });
 
     const context = [
-      "Story/theme: " + story, "Language: " + language, "Structure: " + (body.structure || "standard"),
+      "Story/theme: " + story, "Lyrics language: " + language,
+      "Singing language: " + (body.singing_language || language),
+      "Structure: " + (body.structure || "standard"),
       "Mood: " + (body.mood || ""), "Music style: " + (body.music_style || ""),
       "Vocal: " + (body.vocal || ""), "Instruments: " + (body.instruments || ""),
+      "Tempo: " + (body.tempo || "not specified"),
       "Goal: " + (body.goal || "balanced"), "Title: " + (body.title || ""),
       "Song description: " + desc, "Lyrics:\n" + lyrics
     ].join("\n");
@@ -887,6 +891,8 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
       generate_lyrics: "Write complete original, singable lyrics from the supplied brief. Follow the selected language exactly. If Khmer is selected, use idiomatic Khmer in Khmer script only; never use Thai or Lao script, transliterate Khmer, or mix languages unless explicitly requested. Preserve the user's story and facts; do not add unsupported events or relationships. Follow the selected structure and label sections clearly. Give each verse a new story detail or perspective, build a believable emotional progression, and make the chorus contain one concise, memorable original hook. Prefer natural spoken phrasing and manageable breath-length lines; do not force rhyme at the expense of meaning. After the lyrics, add a clearly separated heading exactly "Writer's Notes" with a brief explanation of the story arc, hook choice and any creative assumptions. Never claim text guarantees correct singing pronunciation.",
       generate_description: "Write a concise production-ready Song Description matching the supplied story, lyrics and settings. Include genre, emotional character, vocal type and delivery, instrument roles, tempo/energy if supplied, and arrangement development from intro and verses through chorus, bridge and ending. Avoid contradictions, vague adjective piles, artist imitation and pronunciation guarantees. Return only the description.",
       review_lyrics: "Act as a rigorous, constructive professional songwriter and lyric editor. Review the actual supplied text. Organize the report into: (1) understanding of the story, (2) central message and emotional arc, (3) strengths with short exact quotations, (4) unclear or weak lines with quotations, (5) structure and section progression, (6) imagery, originality and cliché risks, (7) natural phrasing, line length, rhyme/rhythm and singability, (8) chorus/hook memorability, (9) fit or mismatch with the supplied music direction, and (10) prioritized revisions. For each important criticism explain why it matters and offer alternatives that preserve meaning. Separate subjective preferences from observable text issues. Say when evidence is insufficient. Do not fabricate numeric scores, rewrite the entire song unless asked, or claim to assess audio, pronunciation, melody, tuning, mixing or mastering.",
+      hook_improvement: "Focus only on improving the central chorus hook while preserving the exact story, emotional intent, point of view and facts supplied by the writer. First quote the current chorus/hook if present and briefly diagnose its strength and weakness. Then provide exactly three distinct alternative hook concepts in the selected language: (A) simple and memorable, (B) emotionally vivid, (C) conversational and natural to sing. For each, explain the meaning, why it fits the story, syllable/breath considerations and any trade-off. Keep each alternative concise and original. Do not rewrite the verses or entire song. Do not invent new story facts. Clearly label every alternative as a suggestion and end by asking the writer to choose; do not silently apply any suggestion.",
+      vocal_direction: "Create a practical vocal-performance direction sheet based only on the supplied lyrics and music settings. Explain the emotional intention first, then give section-by-section guidance for Intro, Verse, Pre-Chorus, Chorus, Bridge, Final Chorus and Outro where those sections exist. Cover vocal intensity, tone, phrasing, breath placement, consonant clarity, sustained vowels, dynamics and transitions. Tailor advice to the selected vocal type, singing language, mood, music style, instruments and tempo. For Khmer, emphasize natural Khmer diction and clear syllable separation without claiming the model will pronounce it correctly. Include a concise production prompt paragraph that can be reviewed and edited. Do not claim to hear audio or guarantee pronunciation, melody or performance results.",
       companion: "Help clarify the user's song story. Reflect the core idea without changing it, identify emotional conflict and a possible turning point, and explain why they matter for songwriting. Ask at most two focused questions only if missing information would materially change the song. Do not write lyrics unless asked."
     };
     const system = "You are Sambath AI Music's expert multilingual songwriting partner and editor. Respond in the selected language unless the user explicitly requests another. For Khmer, use natural idiomatic Khmer and Khmer script, never Thai or Lao script. Preserve the user's story, intent and cultural context. Explain recommendations with evidence from supplied text and clear reasoning. Separate observable issues from subjective artistic preferences. Be specific, respectful and constructive; never invent facts or numeric quality scores. Never imitate named artists, songs, melodies or copyrighted lyrics. This is text-only: never claim to hear or assess audio or guarantee vocal pronunciation.";
@@ -895,7 +901,7 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + AI_CHAT_KEY },
       body: JSON.stringify({
         model: AI_CHAT_MODEL,
-        temperature: action === "review_lyrics" ? 0.35 : 0.7,
+        temperature: ["review_lyrics", "hook_improvement", "vocal_direction"].includes(action) ? 0.35 : 0.7,
         messages: [{ role: "system", content: system }, { role: "user", content: prompts[action] + "\n\n" + context }]
       })
     });
