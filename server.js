@@ -636,7 +636,8 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   music_style = "Khmer Emotional Pop",
   tempo = 65,
   duration_seconds = 180,
-  instrumental = false
+  instrumental = false,
+  rights_confirmed = false
 } = req.body || {};
 const vocal = String(rawVocal).trim().toLowerCase();
 
@@ -663,6 +664,22 @@ const vocal = String(rawVocal).trim().toLowerCase();
       });
     }
     
+    if (rights_confirmed !== true) {
+      return res.status(403).json({
+        ok: false,
+        error: "Copyright confirmation is required before music generation"
+      });
+    }
+
+    const coverRequestPattern = /\\b(cover(?:\\s+version)?|karaoke\\s+version|remake|re-record(?:ing)?|sound[- ]alike|copy\\s+this\\s+song|sing\\s+like\\s+(?:the\\s+)?original)\\b|ច្រៀង\\s*cover|ចម្លង\\s*បទ/i;
+    const requestText = `${title} ${song_description}`;
+    if (coverRequestPattern.test(requestText)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Cover songs, remakes, and requests to copy existing recordings are not allowed"
+      });
+    }
+
     const durationSeconds = Number(duration_seconds);
     if (!Number.isInteger(durationSeconds) || durationSeconds < 120 || durationSeconds > 600) {
       return res.status(400).json({ ok: false, error: "duration_seconds must be a whole number between 120 and 600" });
@@ -767,7 +784,8 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       song_description.trim(),
       vocalDescription,
       `Sing naturally in ${languageNames[vocalLanguage] || "the requested language"}; preserve the original lyrics exactly; use human-like breaths, phrasing, dynamics and emotional expression; articulate every word clearly; avoid robotic or flat delivery`,
-      `Tempo ${bpm} BPM`
+      `Tempo ${bpm} BPM`,
+      "Create an original composition and arrangement. Do not reproduce, interpolate, imitate, or closely resemble any existing copyrighted song, melody, recording, or identifiable artist performance."
       `Section-aware vocal delivery guide: ${buildVocalSectionGuide(lyrics)}. Keep the supplied lyrics unchanged; vary phrasing and dynamics by section without adding, deleting or rewriting words.`
     ].filter(Boolean).join(", ");
 
