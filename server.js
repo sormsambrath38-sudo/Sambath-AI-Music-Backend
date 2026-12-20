@@ -699,6 +699,76 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
   }
 });
 
+// Music provider readiness and HeartMuLa account check.
+// GET /providers is read-only; GET /heartmula/account does not spend credits.
+const HEARTMULA_API_URL = "https://api.heartmula.com";
+const HEARTMULA_API_KEY = process.env.HEARTMULA_API_KEY || "";
+
+app.get("/api/v1/music/providers", requireAuth, (req, res) => {
+  return res.json({
+    ok: true,
+    providers: [
+      {
+        id: "ace-step",
+        name: "ACE-Step",
+        configured: Boolean(ACE_URL),
+        role: "Existing music generation provider"
+      },
+      {
+        id: "heartmula",
+        name: "HeartMuLa",
+        configured: Boolean(HEARTMULA_API_KEY),
+        role: "Optional lyrics-to-song provider",
+        billing: "Uses the connected HeartMuLa account credits"
+      }
+    ]
+  });
+});
+
+app.get("/api/v1/music/heartmula/account", requireAuth, async (req, res) => {
+  if (!HEARTMULA_API_KEY) {
+    return res.status(503).json({
+      ok: false,
+      code: "HEARTMULA_NOT_CONFIGURED",
+      error: "HeartMuLa API key is not configured on the server."
+    });
+  }
+  try {
+    const response = await fetch(HEARTMULA_API_URL + "/v1/me", {
+      method: "GET",
+      headers: { Authorization: "Bearer " + HEARTMULA_API_KEY }
+    });
+    const raw = await response.text();
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch {}
+    if (!response.ok || payload?.ok !== true) {
+      console.error("[HEARTMULA ACCOUNT] Provider returned:", response.status, raw.slice(0, 300));
+      return res.status(response.status === 401 ? 502 : 503).json({
+        ok: false,
+        code: "HEARTMULA_ACCOUNT_CHECK_FAILED",
+        error: "Could not verify the HeartMuLa account. Check the API key and plan."
+      });
+    }
+    const account = payload.data || {};
+    return res.json({
+      ok: true,
+      provider: "heartmula",
+      plan: account.plan || null,
+      api_available: account.api_available === true,
+      reason: account.reason || null,
+      credits: account.credits?.balance ?? null,
+      limits: account.limits || null
+    });
+  } catch (error) {
+    console.error("[HEARTMULA ACCOUNT] Request failed:", error.message);
+    return res.status(502).json({
+      ok: false,
+      code: "HEARTMULA_NETWORK_ERROR",
+      error: "Could not reach HeartMuLa. Please try again later."
+    });
+  }
+});
+
 // Generate music - login required
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
