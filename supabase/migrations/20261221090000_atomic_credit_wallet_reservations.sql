@@ -78,6 +78,9 @@ begin
     return jsonb_build_object('ok',false,'code','INVALID_RESERVATION_INPUT');
   end if;
 
+  -- Serialize retries using the same idempotency key before checking for an existing hold.
+  perform pg_advisory_xact_lock(hashtextextended(p_user_id::text || ':' || p_idempotency_key, 0));
+
   select * into v_existing
   from public.credit_reservations
   where user_id = p_user_id and idempotency_key = p_idempotency_key;
