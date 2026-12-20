@@ -2460,9 +2460,12 @@ app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
     }
     if (postId && !await communityPostVisible(postId, req.user.id)) return res.status(404).json({ ok:false, error:"Post not found." });
     if (commentId) {
-      const { data: comment } = await supabase.from("community_comments").select("id")
-        .eq("id", commentId).is("deleted_at", null).maybeSingle();
-      if (!comment) return res.status(404).json({ ok:false, error:"Comment not found." });
+      const { data: comment, error: commentError } = await supabase.from("community_comments")
+        .select("id,post_id").eq("id", commentId).is("deleted_at", null).maybeSingle();
+      if (commentError) throw commentError;
+      if (!comment || !await communityPostVisible(comment.post_id, req.user.id)) {
+        return res.status(404).json({ ok:false, error:"Comment not found." });
+      }
     }
     const { data, error } = await supabase.from("community_reports").insert({
       reporter_id:req.user.id, post_id:postId, comment_id:commentId, reason,
@@ -2473,6 +2476,80 @@ app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
   } catch (error) {
     console.error("[COMMUNITY] Report failed:", error.message);
     return res.status(500).json({ ok:false, error:"Could not submit report." });
+  }
+});
+
+// Account blocks: block/unblock users and keep blocked accounts out of the feed.
+const COMMUNITY_USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+app.get("/api/v1/community/blocks", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("community_user_blocks")
+      .select("blocked_user_id,created_at").eq("blocker_id", req.user.id)
+      .order("created_at", { ascending:false }).limit(500);
+    if (error) throw error;
+    return res.json({ ok:true, blocked_users:(data || []).map(row => ({ user_id:row.blocked_user_id, created_at:row.created_at })) });
+  } catch (error) {
+    console.error("[COMMUNITY] Block list failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not load blocked accounts." });
+  }
+});
+app.put("/api/v1/community/blocks/:userId", requireAuth, async (req, res) => {
+  try {
+    const blockedUserId = String(req.params.userId || "");
+    if (!COMMUNITY_USER_ID_PATTERN.test(blockedUserId) || blockedUserId === req.user.id) return res.status(400).json({ ok:false, error:"Choose a valid account to block." });
+    const { data: target, error: targetError } = await supabase.from("profiles").select("id").eq("id", blockedUserId).maybeSingle();
+    if (targetError) throw targetError;
+    if (!target) return res.status(404).json({ ok:false, error:"Account not found." });
+    const { error } = await supabase.from("community_user_blocks").upsert(
+      { blocker_id:req.user.id, blocked_user_id:blockedUserId },
+      { onConflict:"blocker_id,blocked_user_id", ignoreDuplicates:true }
+    );
+    if (error) throw error;
+    return res.json({ ok:true, blocked:true });
+  } catch (error) {
+    console.error("[COMMUNITY] Block account failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not block this account." });
+  }
+});
+app.delete("/api/v1/community/blocks/:userId", requireAuth, async (req, res) => {
+  try {
+    const blockedUserId = String(req.params.userId || "");
+    if (!COMMUNITY_USER_ID_PATTERN.test(blockedUserId)) return res.status(400).json({ ok:false, error:"Choose a valid account." });
+    const { error } = await supabase.from("community_user_blocks").delete().eq("blocker_id", req.user.id).eq("blocked_user_id", blockedUserId);
+    if (error) throw error;
+    return res.json({ ok:true, blocked:false });
+  } catch (error) {
+    console.error("[COMMUNITY] Unblock account failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not unblock this account." });
+  }
+});
+
+// Admin moderation queue: only the verified owner/admin can review and resolve reports.
+app.get("/api/v1/admin/community/reports", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.query.status || "open");
+    if (!["open","reviewing","resolved","dismissed","all"].includes(status)) return res.status(400).json({ ok:false, error:"Unsupported moderation status." });
+    let query = supabase.from("community_reports").select("id,reporter_id,post_id,comment_id,reason,details,status,created_at").order("created_at", { ascending:false }).limit(200);
+    if (status !== "all") query = query.eq("status", status);
+    const { data, error } = await query;
+    if (error) throw error;
+    return res.json({ ok:true, reports:data || [] });
+  } catch (error) {
+    console.error("[COMMUNITY MODERATION] Queue failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not load moderation reports." });
+  }
+});
+app.patch("/api/v1/admin/community/reports/:reportId", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.body?.status || "");
+    if (!["reviewing","resolved","dismissed"].includes(status)) return res.status(400).json({ ok:false, error:"Choose reviewing, resolved or dismissed." });
+    const { data, error } = await supabase.from("community_reports").update({ status }).eq("id", req.params.reportId).select("id,status,created_at").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok:false, error:"Moderation report not found." });
+    return res.json({ ok:true, report:data });
+  } catch (error) {
+    console.error("[COMMUNITY MODERATION] Update failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not update moderation report." });
   }
 });
 
