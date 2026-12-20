@@ -56,7 +56,7 @@ const supabase = supabaseReady
 
 // AI generation usage telemetry. This records timings only; it does not set prices or deduct credits.
 async function recordAiGenerationAccepted({
-  taskId, userId, provider = "ace_step", model, gpuType, requestedDurationSeconds,
+  taskId, userId, provider = "heartmula", model, gpuType, requestedDurationSeconds,
   inferenceSteps, thinking, requestStartedAt
 }) {
   try {
@@ -121,194 +121,6 @@ async function updateAiGenerationUsage(taskId, status) {
   } catch (error) {
     console.error("[AI USAGE] Telemetry update exception:", error.message);
   }
-}
-
-async function saveAudioToStorage(taskId, userId, audioFile) {
-  if (!supabaseReady || !supabase) {
-    throw new Error("Supabase is not configured");
-  }
-
-  if (!ACE_URL) {
-    throw new Error("ACE-Step URL is not configured");
-  }
-
-  if (
-    typeof audioFile !== "string" ||
-    !audioFile.startsWith("/v1/audio?path=")
-  ) {
-    throw new Error("Invalid audio file path");
-  }
-
-  const bucketName = "music-audio";
-
-  const { data: existingAsset, error: existingError } =
-    await supabase
-      .from("music_assets")
-      .select("*")
-      .eq("task_id", taskId)
-      .maybeSingle();
-
-  if (existingError) {
-    throw new Error(existingError.message);
-  }
-
-  if (existingAsset) {
-    if (existingAsset.user_id !== userId) {
-      throw new Error("Audio ownership mismatch");
-    }
-
-    return existingAsset;
-  }
-
-  const response = await fetch(`${ACE_URL}${audioFile}`, {
-    headers: ACE_KEY
-      ? { Authorization: `Bearer ${ACE_KEY}` }
-      : {}
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `ACE-Step audio download failed: ${response.status}`
-    );
-  }
-
-  const contentType = (
-    response.headers.get("content-type") || ""
-  )
-    .split(";")[0]
-    .toLowerCase();
-
-  if (
-    !contentType.startsWith("audio/") &&
-    contentType !== "application/octet-stream"
-  ) {
-    throw new Error("Downloaded file is not a valid audio file");
-  }
-
-  const maxSize = 50 * 1024 * 1024;
-
-  const contentLength = Number(
-    response.headers.get("content-length") || 0
-  );
-
-  if (contentLength > maxSize) {
-    throw new Error("Audio file exceeds 50 MB");
-  }
-
-  const audioBuffer = Buffer.from(
-    await response.arrayBuffer()
-  );
-
-  if (!audioBuffer.length || audioBuffer.length > maxSize) {
-    throw new Error("Invalid audio file size");
-  }
-
-  // Detect actual audio format from file signature.
-  let mimeType = null;
-  let extension = null;
-
-  const isWav =
-    audioBuffer.length >= 12 &&
-    audioBuffer.toString("ascii", 0, 4) === "RIFF" &&
-    audioBuffer.toString("ascii", 8, 12) === "WAVE";
-
-  const hasId3 =
-    audioBuffer.length >= 3 &&
-    audioBuffer.toString("ascii", 0, 3) === "ID3";
-
-  const hasMp3Frame =
-    audioBuffer.length >= 4 &&
-    audioBuffer[0] === 0xFF &&
-    (audioBuffer[1] & 0xE0) === 0xE0 &&
-    ((audioBuffer[1] >> 1) & 0x03) !== 0 &&
-    ((audioBuffer[2] >> 4) & 0x0F) !== 0x0F &&
-    ((audioBuffer[2] >> 2) & 0x03) !== 0x03;
-
-  if (isWav) {
-    mimeType = "audio/wav";
-    extension = "wav";
-  } else if (hasId3 || hasMp3Frame) {
-    mimeType = "audio/mpeg";
-    extension = "mp3";
-  } else {
-    throw new Error(
-      "Unsupported or unrecognized audio format"
-    );
-  }
-
-  const fileSignature = audioBuffer
-    .subarray(0, 12)
-    .toString("hex");
-
-  const fileHeader = audioBuffer
-    .subarray(0, 12)
-    .toString("ascii");
-
-  console.log("[AUDIO FORMAT DIAGNOSTIC]", {
-    responseContentType: contentType,
-    detectedMimeType: mimeType,
-    detectedExtension: extension,
-    fileSize: audioBuffer.length,
-    fileSignature,
-    fileHeader
-  });
-
-  const safeTaskId = Buffer.from(
-    taskId,
-    "utf8"
-  ).toString("hex");
-
-  const objectPath =
-    `${userId}/${safeTaskId}.${extension}`;
-
-  const { error: uploadError } = await supabase
-    .storage
-    .from(bucketName)
-    .upload(objectPath, audioBuffer, {
-      contentType: mimeType,
-      upsert: true
-    });
-
-  if (uploadError) {
-    throw new Error(
-      `Storage upload failed: ${uploadError.message}`
-    );
-  }
-
-  const { data: asset, error: insertError } =
-    await supabase
-      .from("music_assets")
-      .insert({
-        task_id: taskId,
-        user_id: userId,
-        bucket_name: bucketName,
-        object_path: objectPath,
-        mime_type: mimeType,
-        file_size: audioBuffer.length
-      })
-      .select("*")
-      .single();
-
-  if (insertError) {
-    const { data: existingAfterInsert } = await supabase
-      .from("music_assets")
-      .select("*")
-      .eq("task_id", taskId)
-      .maybeSingle();
-
-    if (
-      existingAfterInsert &&
-      existingAfterInsert.user_id === userId
-    ) {
-      return existingAfterInsert;
-    }
-
-    throw new Error(
-      `Could not save audio metadata: ${insertError.message}`
-    );
-  }
-
-  return asset;
 }
 
 // Save HeartMuLa MP3 output into the same private Music Library storage used by ACE-Step.
@@ -458,7 +270,7 @@ app.get("/health", (req, res) => {
     ok: true,
     service: "Sambath AI Music Backend",
     version: "3.0.0",
-    ace_step_configured: Boolean(ACE_URL),
+    heartmula_configured: Boolean(HEARTMULA_API_KEY),
     supabase_configured: supabaseReady
   });
 });
@@ -902,29 +714,11 @@ app.get("/api/v1/admin/security", requireAuth, requireAdmin, async (req, res) =>
 app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
   const checks = [
     { id:"supabase", label:"Supabase connection configuration", ok:supabaseReady, severity:"critical", detail:supabaseReady?"Server credentials are configured.":"SUPABASE_URL or SUPABASE_SECRET_KEY is missing." },
-    { id:"ace", label:"ACE-Step provider configuration", ok:Boolean(ACE_URL), severity:"high", detail:ACE_URL?"Provider URL is configured.":"ACE_STEP_API_URL is missing." },
+    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(HEARTMULA_API_KEY), severity:"high", detail:HEARTMULA_API_KEY?"HeartMuLa API key is configured.":"HEARTMULA_API_KEY is missing." },
     { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." },
     { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(process.env.HEARTMULA_API_KEY), severity:"medium", detail:process.env.HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity is not verified here.":"HEARTMULA_API_KEY is not configured." }
   ];
   res.json({ ok:true, generated_at:new Date().toISOString(), alert_count:checks.filter(x=>!x.ok).length, checks });
-});
-
-app.get("/api/v1/music/ace-health", async (req, res) => {
-  try {
-    const result = await aceRequest("/health", {
-      method: "GET"
-    });
-
-    res.json({
-      ok: true,
-      ace_step: result
-    });
-  } catch (error) {
-    res.status(502).json({
-      ok: false,
-      error: error.message
-    });
-  }
 });
 
 // Build section-aware vocal delivery notes without modifying the user's lyrics.
@@ -1512,85 +1306,10 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
-    // 5. No saved audio and no HeartMuLa mapping: check ACE-Step.
-    console.log("[MP3 DIAG] No saved audio. Checking ACE-Step.");
-
-    const result = await aceRequest("/query_result", {
-      method: "POST",
-      body: JSON.stringify({
-        task_id_list: [savedJob.task_id]
-      })
-    });
-
-    const task = (result.data || [])[0];
-
-    if (!task) {
-      return res.status(404).json({
-        ok: false,
-        error: "Job not found in ACE-Step"
-      });
-    }
-
-    // 5. Parse ACE-Step audio result
-    let files = [];
-
-    if (task.result) {
-      try {
-        const parsedResult =
-          typeof task.result === "string"
-            ? JSON.parse(task.result)
-            : task.result;
-
-        files = Array.isArray(parsedResult) ? parsedResult : [];
-      } catch (parseError) {
-        console.error(
-          "[MP3 DIAG] Result JSON parse failed:",
-          parseError.message
-        );
-      }
-    }
-
-    const audioFile = files[0]?.file || null;
-
-    // 6. Save completed audio to private Storage
-    let savedAudio = null;
-
-    if (task.status === 1 && audioFile) {
-      savedAudio = await saveAudioToStorage(
-        savedJob.task_id,
-        userId,
-        audioFile
-      );
-    }
-
-    // 7. Determine job status
-    let status = "processing";
-
-    if (task.status === 1 && savedAudio) {
-      status = "completed";
-    } else if (task.status === 2) {
-      status = "failed";
-    }
-
-    await supabase
-      .from("music_jobs")
-      .update({ status })
-      .eq("task_id", savedJob.task_id)
-      .eq("user_id", userId);
-
-    await updateAiGenerationUsage(savedJob.task_id, status);
-
-    // 8. Return result
-    return res.json({
-      ok: true,
-      job_id: savedJob.task_id,
-      title: savedJob.title,
-      status,
-      audio_url: savedAudio
-        ? `/api/v1/music/jobs/${encodeURIComponent(
-            savedJob.task_id
-          )}/audio`
-        : null
+    return res.status(502).json({
+      ok: false,
+      code: "HEARTMULA_JOB_MAPPING_MISSING",
+      error: "This job has no HeartMuLa task mapping. Previously created legacy jobs may need administrator review."
     });
 
   } catch (error) {
