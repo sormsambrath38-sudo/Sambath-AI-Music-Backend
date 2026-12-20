@@ -22,6 +22,7 @@ Do not run the full set blindly. `CREATE TABLE IF NOT EXISTS` does not reconcile
 6. `20261220213000_account_media_storage.sql` — public profile avatar/cover storage bucket and owner-write policies.
 7. `20261220230000_credit_wallets_and_plan_allowances.sql` — extends the subscription plan interval constraint and adds separate credit wallets/ledger. It depends on `subscription_plans` from step 1.
 8. `20261220235900_ai_generation_usage_metering.sql` — private generation timing telemetry.
+9. `20261221090000_atomic_credit_wallet_reservations.sql` — server-only idempotent credit holds, settlement, release and refund RPCs; no credit costs are seeded.
 
 The subscription migration filename was normalized to the standard 14-digit timestamp so it sorts before the credit-wallet migration.
 
@@ -36,9 +37,9 @@ The subscription migration filename was normalized to the standard 14-digit time
 
 ## Important capabilities still not production-ready
 
-- HeartMuLa generation, task polling and private MP3 persistence are now implemented in the source branch behind an explicit provider choice. This is not production-verified: it requires the provider-task mapping migration, a valid HeartMuLa API plan/key, a read-only account check, and one owner-approved real generation test. Each HeartMuLa song uses 10 credits from the connected HeartMuLa account; failed tasks are subject to the provider's refund rules. ACE-Step remains available.
+- HeartMuLa generation, task polling and private MP3 persistence are implemented in the source branch as the intended provider path. This is not production-verified: it requires the provider-task mapping migration, a valid HeartMuLa API plan/key, a read-only account check, and one owner-approved real generation test. Each HeartMuLa song uses 10 credits from the connected HeartMuLa account; failed tasks are subject to the provider's refund rules.
 - ABA PayWay is only a readiness/status foundation. Checkout and recurring billing are intentionally disabled; no payment route activates subscriptions or adds credits.
-- Credit wallet tables are schema foundation only. The current generation flow has not been switched to atomic wallet reservation/settlement/refund. Do not publish plan allowances or charge customers until the pricing model and RPC integration are reviewed.
+- Credit wallet now includes server-only atomic reserve/settle/release/refund RPC foundations and owner endpoints to configure service costs, plus a user endpoint to read their own wallet. However, the current generation route is NOT yet wired to these RPCs, there are no seeded costs or plan allowances, and the owner UI for cost/allowance management is not complete. Do not publish plans or deduct customer credits until generation integration, plan-cycle issuance, top-ups, admin adjustment controls and end-to-end tests are complete.
 - Community block and moderation endpoints require the Community migration to exist. The UI must be deployed only together with the matching backend release.
 - Admin MFA enforcement is controlled by `ADMIN_REQUIRE_MFA`; verify the owner account's AAL2 enrollment before enabling it in Render, or the admin may be locked out.
 
