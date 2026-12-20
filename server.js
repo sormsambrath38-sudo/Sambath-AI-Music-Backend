@@ -1417,9 +1417,34 @@ app.get("/api/v1/music/jobs", requireAuth, async (req, res) => {
       });
     }
 
+    const jobs = data || [];
+    const taskIds = jobs.map(job => job.task_id).filter(Boolean);
+    let assetTaskIds = new Set();
+
+    // Resolve already-saved MP3 assets in one query so the Library can
+    // show playable songs immediately instead of polling every completed job.
+    if (taskIds.length) {
+      const { data: assets, error: assetError } = await supabase
+        .from("music_assets")
+        .select("task_id")
+        .eq("user_id", req.user.id)
+        .in("task_id", taskIds);
+
+      if (assetError) {
+        console.error("[MUSIC LIBRARY] Asset lookup failed:", assetError.message);
+      } else {
+        assetTaskIds = new Set((assets || []).map(asset => String(asset.task_id)));
+      }
+    }
+
     return res.json({
       ok: true,
-      jobs: data || []
+      jobs: jobs.map(job => ({
+        ...job,
+        audio_url: assetTaskIds.has(String(job.task_id))
+          ? "/api/v1/music/jobs/" + encodeURIComponent(job.task_id) + "/audio"
+          : null
+      }))
     });
   } catch (error) {
     console.error("Music jobs list failed:", error);
