@@ -607,8 +607,8 @@ function buildVocalSectionGuide(lyrics) {
     if (/verse/.test(key)) return "verse";
     return "general";
   };
-  for (const line of String(lyrics || "").split(/\\r?\\n/)) {
-    const heading = line.trim().match(/^\\[([^\\]]{1,60})\\]$/);
+  for (const line of String(lyrics || "").split(/\r?\n/)) {
+    const heading = line.trim().match(/^\[([^\]]{1,60})\]$/);
     if (heading) sections.push({ name: heading[1].trim(), type: classify(heading[1]) });
   }
   if (!sections.length) return "No explicit section labels found; follow the natural emotional progression of the complete lyrics.";
