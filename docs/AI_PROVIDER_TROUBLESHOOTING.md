@@ -38,7 +38,17 @@ The backend requires all three. If they are missing, it returns a sanitized `AI_
 
 Do not put any provider key in frontend code, the public repository, browser storage, or a user-visible diagnostic panel.
 
-## 3. Safe verification order
+## 3. HeartMuLa song generation
+
+The backend provider selector supports HeartMuLa for vocal songs from supplied lyrics. The provider API flow is `POST /v1/generate`, then `GET /v1/tasks/{id}` polling, then `GET /v1/tasks/{id}/content` to retrieve the MP3. HeartMuLa uses 10 credits from the connected HeartMuLa account per song. Its API requires an eligible plan, an API key, and an `Idempotency-Key` header. The `/v1/me` account check is read-only and does not use credits.
+
+- HeartMuLa supports lyric-based vocal songs only; instrumental-only generation is not available on `heartmula-v1`.
+- Target duration is limited to 360 seconds (6 minutes); lyrics are limited to 12,000 characters and title to 120 characters.
+- The SAMBATH backend stores the provider task mapping and saves the finished MP3 into the user's private `music-audio` storage path.
+- The app must not retry an accepted request with a new idempotency key. If a response includes a `job_id` and says not to generate again, check My Songs or contact support with that ID.
+- No generation has been run by this code review. Verify the account with the free `/v1/me` check first, then obtain the owner's explicit approval before a real 10-credit test.
+
+## 4. Safe verification order
 
 1. Verify the ACE-Step Pod and `/health` endpoint first. This does not generate music.
 2. Verify the three AI chat environment variables in Render without revealing their values.
