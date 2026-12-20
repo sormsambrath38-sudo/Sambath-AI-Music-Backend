@@ -941,18 +941,49 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
       body: JSON.stringify({
         model: AI_CHAT_MODEL,
         temperature: ["review_lyrics", "hook_improvement", "vocal_direction"].includes(action) ? 0.35 : 0.7,
-        messages: [{ role: "system", content: system }, { role: "user", content: prompts[action] + "\n\n" + context }]
+        messages: [{ role: "system", content: system }, { role: "user", content: prompts[action] + "\\n\\n" + context }]
       })
     });
     const raw = await response.text();
+    const contentType = response.headers.get("content-type") || "unknown";
     let data = null;
-    try { data = JSON.parse(raw); } catch {}
-    if (!response.ok) {
-      console.error("[AI ASSISTANT] Provider error:", response.status, raw.slice(0, 400));
-      return res.status(502).json({ ok: false, error: "AI provider could not complete the request." });
+    try { data = raw ? JSON.parse(raw) : null; } catch {}
+
+    if (!response.ok || !data || typeof data !== "object") {
+      const providerError = !response.ok
+        ? "AI provider HTTP " + response.status
+        : "AI provider returned a non-JSON response";
+      console.error("[AI ASSISTANT] Provider response:", {
+        status: response.status,
+        contentType,
+        reason: providerError,
+        responseExcerpt: String(raw || "").replace(/\\s+/g, " ").slice(0, 500)
+      });
+      const code = response.status === 404
+        ? "AI_PROVIDER_ENDPOINT_NOT_FOUND"
+        : !data
+          ? "AI_PROVIDER_INVALID_RESPONSE"
+          : "AI_PROVIDER_REQUEST_FAILED";
+      return res.status(502).json({
+        ok: false,
+        code,
+        error: "AI writing service is temporarily unavailable. Please try again later."
+      });
     }
+
     const answer = data?.choices?.[0]?.message?.content;
-    if (typeof answer !== "string" || !answer.trim()) return res.status(502).json({ ok: false, error: "AI provider returned an empty or unsupported response." });
+    if (typeof answer !== "string" || !answer.trim()) {
+      console.error("[AI ASSISTANT] Provider returned no compatible message content:", {
+        status: response.status,
+        contentType,
+        responseExcerpt: JSON.stringify(data).slice(0, 500)
+      });
+      return res.status(502).json({
+        ok: false,
+        code: "AI_PROVIDER_EMPTY_RESPONSE",
+        error: "AI writing service did not return a usable answer. Please try again."
+      });
+    }
     return res.json({ ok: true, action, answer: answer.trim(), model: AI_CHAT_MODEL });
   } catch (error) {
     console.error("[AI ASSISTANT] Request failed:", error.message);
