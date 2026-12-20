@@ -624,6 +624,81 @@ function buildVocalSectionGuide(lyrics) {
   return sections.slice(0, 16).map(section => section.name + ": " + directions[section.type]).join("; ");
 }
 
+
+const AI_CHAT_URL = (process.env.AI_CHAT_API_URL || "").replace(/\/+$/, "");
+const AI_CHAT_KEY = process.env.AI_CHAT_API_KEY || "";
+const AI_CHAT_MODEL = process.env.AI_CHAT_MODEL || "";
+const assistantRateBuckets = new Map();
+
+function assistantRateLimit(req, res, next) {
+  const key = String(req.user?.id || "");
+  const now = Date.now();
+  const recent = (assistantRateBuckets.get(key) || []).filter(t => now - t < 60000);
+  if (recent.length >= 12) return res.status(429).json({ ok: false, error: "AI assistant rate limit reached. Please wait one minute." });
+  recent.push(now);
+  assistantRateBuckets.set(key, recent);
+  next();
+}
+
+app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) => {
+  try {
+    if (!AI_CHAT_URL || !AI_CHAT_KEY || !AI_CHAT_MODEL) {
+      return res.status(503).json({ ok: false, code: "AI_PROVIDER_NOT_CONFIGURED", error: "AI writing and review provider is not configured on the server." });
+    }
+    const body = req.body || {};
+    const fields = ["story", "lyrics", "song_description", "language", "structure", "mood", "music_style", "vocal", "instruments", "goal", "title"];
+    for (const name of fields) {
+      if (body[name] !== undefined && typeof body[name] !== "string") return res.status(400).json({ ok: false, error: name + " must be text." });
+      if (typeof body[name] === "string" && body[name].length > 12000) return res.status(413).json({ ok: false, error: name + " is too long." });
+    }
+    const action = body.action;
+    const allowed = ["lyrics_guide", "generate_lyrics", "generate_description", "review_lyrics", "companion"];
+    if (!allowed.includes(action)) return res.status(400).json({ ok: false, error: "Unsupported assistant action." });
+    const story = body.story || "", lyrics = body.lyrics || "", desc = body.song_description || "";
+    const language = body.language || "Khmer";
+    if (action === "generate_lyrics" && !story.trim()) return res.status(400).json({ ok: false, error: "Please describe the story first." });
+    if (action === "review_lyrics" && !lyrics.trim()) return res.status(400).json({ ok: false, error: "Please provide lyrics to review." });
+
+    const context = [
+      "Story/theme: " + story, "Language: " + language, "Structure: " + (body.structure || "standard"),
+      "Mood: " + (body.mood || ""), "Music style: " + (body.music_style || ""),
+      "Vocal: " + (body.vocal || ""), "Instruments: " + (body.instruments || ""),
+      "Goal: " + (body.goal || "balanced"), "Title: " + (body.title || ""),
+      "Song description: " + desc, "Lyrics:\n" + lyrics
+    ].join("\n");
+    const prompts = {
+      lyrics_guide: "Create a practical songwriting blueprint. Explain core message, emotional arc, suitable sections, each section's purpose, hook direction, and pitfalls. Do not write full lyrics yet.",
+      generate_lyrics: "Write complete original lyrics from this brief. Use natural, idiomatic Khmer script when Khmer is selected; never transliterate Khmer into Thai or Lao. Use clear section labels, natural singable lines, meaningful imagery, coherent story progression and a memorable non-generic hook. After lyrics add brief Writer's Notes.",
+      generate_description: "Write a concise, production-ready Song Description with genre, mood, vocal delivery, instruments, tempo/energy if supplied, arrangement progression and language intention. Do not claim pronunciation is guaranteed. Return only the description.",
+      review_lyrics: "Act as an expert songwriter/editor. Review story coherence, emotional progression, imagery/originality, natural phrasing and singability, structure, rhyme/rhythm, chorus hook and fit with music direction. Quote short exact phrases, explain why an issue matters, suggest alternatives preserving meaning, distinguish subjective judgement from observations, and end with a prioritized revision plan. Do not claim to assess audio pronunciation, melody, tuning, mixing or mastering.",
+      companion: "Help clarify the user's song story. Summarize core idea, emotional conflict and possible turning point. Ask at most three focused questions only if essential. Explain why each question matters. Do not write lyrics unless asked."
+    };
+    const system = "You are Sambath AI Music's expert multilingual songwriting assistant. Respond in " + language + " or the language requested. Be precise, honest, culturally and linguistically natural. Preserve user intent. Never imitate named artists, songs, melodies or copyrighted lyrics. Explain recommendations with specific reasons. Never invent facts. Do not fabricate numeric quality scores. This is text-only; never claim to hear or assess audio.";
+    const response = await fetch(AI_CHAT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + AI_CHAT_KEY },
+      body: JSON.stringify({
+        model: AI_CHAT_MODEL,
+        temperature: action === "review_lyrics" ? 0.35 : 0.7,
+        messages: [{ role: "system", content: system }, { role: "user", content: prompts[action] + "\n\n" + context }]
+      })
+    });
+    const raw = await response.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch {}
+    if (!response.ok) {
+      console.error("[AI ASSISTANT] Provider error:", response.status, raw.slice(0, 400));
+      return res.status(502).json({ ok: false, error: "AI provider could not complete the request." });
+    }
+    const answer = data?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) return res.status(502).json({ ok: false, error: "AI provider returned an empty or unsupported response." });
+    return res.json({ ok: true, action, answer: answer.trim(), model: AI_CHAT_MODEL });
+  } catch (error) {
+    console.error("[AI ASSISTANT] Request failed:", error.message);
+    return res.status(502).json({ ok: false, error: "AI assistant request failed. Please try again." });
+  }
+});
+
 // Generate music - login required
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
