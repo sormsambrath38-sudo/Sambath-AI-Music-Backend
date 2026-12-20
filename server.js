@@ -33,6 +33,18 @@ const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 
+// ABA PayWay is deliberately disabled until the merchant receives official credentials.
+const PAYWAY_ENV = (process.env.PAYWAY_ENV || "sandbox").toLowerCase();
+const PAYWAY_MERCHANT_ID = process.env.PAYWAY_MERCHANT_ID || "";
+const PAYWAY_API_KEY = process.env.PAYWAY_API_KEY || "";
+const PAYWAY_CALLBACK_URL = process.env.PAYWAY_CALLBACK_URL || "";
+const PAYWAY_RETURN_URL = process.env.PAYWAY_RETURN_URL || "";
+const PAYWAY_TOKEN_ENCRYPTION_KEY = process.env.PAYWAY_TOKEN_ENCRYPTION_KEY || "";
+const paywayCredentialsPresent = Boolean(
+  PAYWAY_MERCHANT_ID && PAYWAY_API_KEY && PAYWAY_CALLBACK_URL &&
+  PAYWAY_RETURN_URL && PAYWAY_TOKEN_ENCRYPTION_KEY
+);
+
 const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 
 const supabase = supabaseReady
@@ -919,6 +931,23 @@ app.post("/api/v1/assistant", requireAuth, assistantRateLimit, async (req, res) 
     console.error("[AI ASSISTANT] Request failed:", error.message);
     return res.status(502).json({ ok: false, error: "AI assistant request failed. Please try again." });
   }
+});
+
+// ABA PayWay readiness check. This endpoint never exposes credentials and
+// intentionally does not enable checkout until the verified provider adapter
+// and sandbox tests have been completed.
+app.get("/api/v1/billing/payway/status", requireAuth, (req, res) => {
+  return res.json({
+    ok: true,
+    provider: "aba_payway",
+    environment: PAYWAY_ENV === "production" ? "production" : "sandbox",
+    merchant_credentials_present: paywayCredentialsPresent,
+    checkout_enabled: false,
+    recurring_enabled: false,
+    reason: paywayCredentialsPresent
+      ? "Credentials are present, but checkout remains disabled until the PayWay adapter is implemented and sandbox-verified."
+      : "ABA PayWay Merchant Account and sandbox credentials have not been configured."
+  });
 });
 
 // Music provider readiness and HeartMuLa account check.
