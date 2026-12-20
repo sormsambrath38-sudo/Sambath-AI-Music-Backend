@@ -445,7 +445,8 @@ async function requireAuth(req, res, next) {
       email: authData.user.email,
       role: profile.role,
       credits: profile.credits,
-      aal: tokenClaims.aal || "aal1"
+      aal: tokenClaims.aal || "aal1",
+      userMetadata: authData.user.user_metadata || {}
     };
 
     next();
@@ -2246,8 +2247,9 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
 // COMMUNITY FEED API — authenticated, owner-checked
 // ==========================================
 function communityDisplayName(req) {
+  const metadataName = String(req.user?.userMetadata?.full_name || "").trim();
   const email = String(req.user?.email || "").trim();
-  return (email ? email.split("@")[0] : "SAMBATH AI MUSIC MEMBER").slice(0, 80);
+  return (metadataName || (email ? email.split("@")[0] : "SAMBATH AI MUSIC MEMBER")).slice(0, 80);
 }
 function communityText(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -2300,7 +2302,6 @@ app.post("/api/v1/community/posts", requireAuth, async (req, res) => {
     const visibility = req.body?.visibility === "private" ? "private" : "public";
     const songTaskId = req.body?.song_task_id ? String(req.body.song_task_id).trim().slice(0, 200) : null;
     if (!body) return res.status(400).json({ ok:false, error:"Write something before publishing." });
-    if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long (maximum 5,000 characters)." });
     if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long (maximum 5,000 characters)." });
     if (songTaskId) {
       const { data: song, error: songError } = await supabase.from("music_jobs")
