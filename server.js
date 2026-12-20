@@ -2259,7 +2259,15 @@ async function communityPostVisible(postId, userId) {
     .select("id,user_id,visibility,deleted_at")
     .eq("id", postId).is("deleted_at", null).maybeSingle();
   if (error) throw error;
-  return data && (data.visibility === "public" || data.user_id === userId) ? data : null;
+  if (!data || (data.visibility !== "public" && data.user_id !== userId)) return null;
+  if (data.user_id !== userId) {
+    const filter = "and(blocker_id.eq." + userId + ",blocked_user_id.eq." + data.user_id + "),and(blocker_id.eq." + data.user_id + ",blocked_user_id.eq." + userId + ")";
+    const { data: block, error: blockError } = await supabase.from("community_user_blocks")
+      .select("blocker_id").or(filter).limit(1).maybeSingle();
+    if (blockError) throw blockError;
+    if (block) return null;
+  }
+  return data;
 }
 
 // List public posts plus the signed-in user's own private posts.
@@ -2267,11 +2275,17 @@ async function communityPostVisible(postId, userId) {
 app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
   try {
     const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const { data: blockRows, error: blockError } = await supabase.from("community_user_blocks")
+      .select("blocker_id,blocked_user_id")
+      .or("blocker_id.eq." + req.user.id + ",blocked_user_id.eq." + req.user.id);
+    if (blockError) throw blockError;
+    const hiddenUserIds = (blockRows || []).map(row => row.blocker_id === req.user.id ? row.blocked_user_id : row.blocker_id);
     let query = supabase.from("community_posts")
       .select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at")
       .is("deleted_at", null)
       .or("visibility.eq.public,user_id.eq." + req.user.id)
       .order("created_at", { ascending: false }).limit(limit);
+    if (hiddenUserIds.length) query = query.not("user_id", "in", "(" + hiddenUserIds.join(",") + ")");
     if (req.query.before) {
       const before = new Date(String(req.query.before));
       if (Number.isNaN(before.getTime())) return res.status(400).json({ ok:false, error:"Invalid feed cursor." });
