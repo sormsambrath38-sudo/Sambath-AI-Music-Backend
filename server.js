@@ -2,6 +2,7 @@
 const express = require("express");
 const { createClient } = require("@supabase/supabase-js");
 const NodeID3 = require("node-id3");
+const crypto = require("crypto");
 
 const app = express();
 
@@ -134,14 +135,14 @@ async function aceRequest(path, options = {}) {
 
 // AI generation usage telemetry. This records timings only; it does not set prices or deduct credits.
 async function recordAiGenerationAccepted({
-  taskId, userId, model, gpuType, requestedDurationSeconds,
+  taskId, userId, provider = "ace_step", model, gpuType, requestedDurationSeconds,
   inferenceSteps, thinking, requestStartedAt
 }) {
   try {
     const { error } = await supabase.from("ai_generation_usage_events").insert({
       task_id: taskId,
       user_id: userId,
-      provider: "ace_step",
+      provider,
       model,
       gpu_type: gpuType || null,
       requested_duration_seconds: requestedDurationSeconds,
@@ -386,6 +387,45 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
     );
   }
 
+  return asset;
+}
+
+// Save HeartMuLa MP3 output into the same private Music Library storage used by ACE-Step.
+async function saveHeartMuLaAudioToStorage(localTaskId, userId, providerTaskId) {
+  if (!supabaseReady || !supabase || !HEARTMULA_API_KEY) throw new Error("HeartMuLa or Supabase is not configured");
+  const { data: existingAsset, error: existingError } = await supabase.from("music_assets")
+    .select("*").eq("task_id", localTaskId).maybeSingle();
+  if (existingError) throw new Error(existingError.message);
+  if (existingAsset) {
+    if (existingAsset.user_id !== userId) throw new Error("Audio ownership mismatch");
+    return existingAsset;
+  }
+  const response = await fetch(HEARTMULA_API_URL + "/v1/tasks/" + encodeURIComponent(providerTaskId) + "/content", {
+    method:"GET", headers:{ Authorization:"Bearer " + HEARTMULA_API_KEY }
+  });
+  if (!response.ok) throw new Error("HeartMuLa audio download failed (HTTP " + response.status + ")");
+  const contentType = (response.headers.get("content-type") || "").split(";")[0].toLowerCase();
+  if (contentType !== "audio/mpeg" && contentType !== "application/octet-stream") throw new Error("HeartMuLa returned an unsupported audio format");
+  const maxSize = 50 * 1024 * 1024;
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > maxSize) throw new Error("Audio file exceeds 50 MB");
+  const audioBuffer = Buffer.from(await response.arrayBuffer());
+  if (!audioBuffer.length || audioBuffer.length > maxSize) throw new Error("Invalid audio file size");
+  const hasId3 = audioBuffer.length >= 3 && audioBuffer.toString("ascii",0,3) === "ID3";
+  const hasMp3Frame = audioBuffer.length >= 4 && audioBuffer[0] === 0xFF && (audioBuffer[1] & 0xE0) === 0xE0;
+  if (!hasId3 && !hasMp3Frame) throw new Error("HeartMuLa output did not contain a recognized MP3 signature");
+  const safeTaskId = Buffer.from(localTaskId,"utf8").toString("hex");
+  const objectPath = userId + "/" + safeTaskId + ".mp3";
+  const { error: uploadError } = await supabase.storage.from("music-audio").upload(objectPath,audioBuffer,{contentType:"audio/mpeg",upsert:true});
+  if (uploadError) throw new Error("Storage upload failed: " + uploadError.message);
+  const { data: asset, error: insertError } = await supabase.from("music_assets").insert({
+    task_id:localTaskId,user_id:userId,bucket_name:"music-audio",object_path:objectPath,mime_type:"audio/mpeg",file_size:audioBuffer.length
+  }).select("*").single();
+  if (insertError) {
+    const { data: existingAfterInsert } = await supabase.from("music_assets").select("*").eq("task_id",localTaskId).maybeSingle();
+    if (existingAfterInsert && existingAfterInsert.user_id === userId) return existingAfterInsert;
+    throw new Error("Could not save audio metadata: " + insertError.message);
+  }
   return asset;
 }
 
