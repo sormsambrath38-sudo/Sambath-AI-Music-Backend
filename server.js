@@ -671,7 +671,7 @@ const vocal = String(rawVocal).trim().toLowerCase();
       });
     }
 
-    const coverRequestPattern = /\\b(cover(?:\\s+version)?|karaoke\\s+version|remake|re-record(?:ing)?|sound[- ]alike|copy\\s+this\\s+song|sing\\s+like\\s+(?:the\\s+)?original)\\b|ច្រៀង\\s*cover|ចម្លង\\s*បទ/i;
+    const coverRequestPattern = /\b(cover(?:\s+version)?|karaoke\s+version|remake|re-record(?:ing)?|sound[- ]alike|copy\s+this\s+song|sing\s+like\s+(?:the\s+)?original)\b|ច្រៀង\s*cover|ចម្លង\s*បទ/i;
     const requestText = `${title} ${song_description}`;
     if (coverRequestPattern.test(requestText)) {
       return res.status(400).json({
