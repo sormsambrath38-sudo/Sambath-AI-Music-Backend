@@ -84,6 +84,26 @@ async function recordAiGenerationAccepted({
   }
 }
 
+async function refundCreditReservationForMusicJob(taskId) {
+  try {
+    const {data:reservation,error:lookupError}=await supabase.from("credit_reservations")
+      .select("id,status").eq("reference_type","music_job").eq("reference_id",taskId).maybeSingle();
+    if(lookupError)throw lookupError;
+    if(!reservation)return {ok:false,code:"CREDIT_RESERVATION_NOT_FOUND"};
+    if(reservation.status==="refunded")return {ok:true,reused:true,status:"refunded"};
+    const {data,error}=await supabase.rpc("refund_user_credit_reservation",{
+      p_reservation_id:reservation.id,
+      p_note:"HeartMuLa confirmed this generation task failed"
+    });
+    if(error)throw error;
+    if(data?.ok!==true)throw new Error(data?.code||"Credit refund was not confirmed");
+    return data;
+  }catch(error){
+    console.error("[CREDIT REFUND] Could not refund failed music job:",{taskId,message:error.message});
+    return {ok:false,code:"CREDIT_REFUND_FAILED"};
+  }
+}
+
 async function updateAiGenerationUsage(taskId, status) {
   if (!["processing", "completed", "failed"].includes(status)) return;
   try {
@@ -1467,6 +1487,10 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         heartStatus = "failed";
       }
       await supabase.from("music_jobs").update({ status:heartStatus }).eq("task_id", savedJob.task_id).eq("user_id", userId);
+      if(heartStatus==="failed"){
+        const refundResult=await refundCreditReservationForMusicJob(savedJob.task_id);
+        if(!refundResult.ok)console.error("[CREDIT REFUND] Failed job requires reconciliation:",savedJob.task_id);
+      }
       await updateAiGenerationUsage(savedJob.task_id, heartStatus);
       return res.json({
         ok:true, job_id:savedJob.task_id, title:savedJob.title, provider:"heartmula",
