@@ -2108,6 +2108,228 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
   }
 });
 
+
+
+// ==========================================
+// COMMUNITY FEED API — authenticated, owner-checked
+// ==========================================
+function communityDisplayName(req) {
+  const email = String(req.user?.email || "").trim();
+  return (email ? email.split("@")[0] : "SAMBATH AI MUSIC MEMBER").slice(0, 80);
+}
+function communityText(value, max) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+async function communityPostVisible(postId, userId) {
+  const { data, error } = await supabase.from("community_posts")
+    .select("id,user_id,visibility,deleted_at")
+    .eq("id", postId).is("deleted_at", null).maybeSingle();
+  if (error) throw error;
+  return data && (data.visibility === "public" || data.user_id === userId) ? data : null;
+}
+
+// List public posts plus the signed-in user's own private posts.
+// Cursor pagination uses created_at; max page size is 30.
+app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    let query = supabase.from("community_posts")
+      .select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at")
+      .is("deleted_at", null)
+      .or("visibility.eq.public,user_id.eq." + req.user.id)
+      .order("created_at", { ascending: false }).limit(limit);
+    if (req.query.before) {
+      const before = new Date(String(req.query.before));
+      if (Number.isNaN(before.getTime())) return res.status(400).json({ ok:false, error:"Invalid feed cursor." });
+      query = query.lt("created_at", before.toISOString());
+    }
+    const { data: posts, error } = await query;
+    if (error) throw error;
+    const rows = posts || [];
+    const ids = rows.map(p => p.id);
+    let likedIds = new Set();
+    if (ids.length) {
+      const { data: likes, error: likeError } = await supabase.from("community_post_likes")
+        .select("post_id").eq("user_id", req.user.id).in("post_id", ids);
+      if (likeError) throw likeError;
+      likedIds = new Set((likes || []).map(x => x.post_id));
+    }
+    return res.json({ ok:true, posts:rows.map(p => ({ ...p, is_liked:likedIds.has(p.id) })),
+      next_cursor: rows.length === limit ? rows[rows.length - 1].created_at : null });
+  } catch (error) {
+    console.error("[COMMUNITY] Feed load failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not load Community Feed." });
+  }
+});
+
+app.post("/api/v1/community/posts", requireAuth, async (req, res) => {
+  try {
+    const body = communityText(req.body?.body, 5000);
+    const visibility = req.body?.visibility === "private" ? "private" : "public";
+    const songTaskId = req.body?.song_task_id ? String(req.body.song_task_id).trim().slice(0, 200) : null;
+    if (!body) return res.status(400).json({ ok:false, error:"Write something before publishing." });
+    if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long (maximum 5,000 characters)." });
+    if (songTaskId) {
+      const { data: song, error: songError } = await supabase.from("music_jobs")
+        .select("task_id").eq("task_id", songTaskId).eq("user_id", req.user.id).maybeSingle();
+      if (songError || !song) return res.status(404).json({ ok:false, error:"The selected song was not found in your library." });
+    }
+    const { data, error } = await supabase.from("community_posts").insert({
+      user_id:req.user.id, author_display_name:communityDisplayName(req),
+      body, visibility, song_task_id:songTaskId
+    }).select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at").single();
+    if (error) throw error;
+    return res.status(201).json({ ok:true, post:{ ...data, is_liked:false } });
+  } catch (error) {
+    console.error("[COMMUNITY] Post create failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not publish post." });
+  }
+});
+
+app.patch("/api/v1/community/posts/:postId", requireAuth, async (req, res) => {
+  try {
+    const body = communityText(req.body?.body, 5000);
+    if (!body) return res.status(400).json({ ok:false, error:"Post text is required." });
+    if (body.length > 5000) return res.status(400).json({ ok:false, error:"Post is too long." });
+    const { data, error } = await supabase.from("community_posts")
+      .update({ body, updated_at:new Date().toISOString(), edited_at:new Date().toISOString() })
+      .eq("id", req.params.postId).eq("user_id", req.user.id).is("deleted_at", null)
+      .select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok:false, error:"Post not found or you do not own it." });
+    return res.json({ ok:true, post:data });
+  } catch (error) {
+    console.error("[COMMUNITY] Post update failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not update post." });
+  }
+});
+
+app.delete("/api/v1/community/posts/:postId", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("community_posts")
+      .update({ deleted_at:new Date().toISOString(), updated_at:new Date().toISOString() })
+      .eq("id", req.params.postId).eq("user_id", req.user.id).is("deleted_at", null)
+      .select("id").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok:false, error:"Post not found or you do not own it." });
+    return res.json({ ok:true, deleted:true });
+  } catch (error) {
+    console.error("[COMMUNITY] Post delete failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not delete post." });
+  }
+});
+
+app.put("/api/v1/community/posts/:postId/like", requireAuth, async (req, res) => {
+  try {
+    if (typeof req.body?.is_liked !== "boolean") return res.status(400).json({ ok:false, error:"is_liked must be true or false." });
+    const post = await communityPostVisible(req.params.postId, req.user.id);
+    if (!post) return res.status(404).json({ ok:false, error:"Post not found." });
+    if (req.body.is_liked) {
+      const { error } = await supabase.from("community_post_likes")
+        .upsert({ post_id:post.id, user_id:req.user.id }, { onConflict:"post_id,user_id", ignoreDuplicates:true });
+      if (error) throw error;
+    } else {
+      const { error } = await supabase.from("community_post_likes")
+        .delete().eq("post_id", post.id).eq("user_id", req.user.id);
+      if (error) throw error;
+    }
+    const { count, error: countError } = await supabase.from("community_post_likes")
+      .select("post_id", { count:"exact", head:true }).eq("post_id", post.id);
+    if (countError) throw countError;
+    await supabase.from("community_posts").update({ like_count:count || 0 }).eq("id", post.id);
+    return res.json({ ok:true, is_liked:req.body.is_liked, like_count:count || 0 });
+  } catch (error) {
+    console.error("[COMMUNITY] Like update failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not update like." });
+  }
+});
+
+app.get("/api/v1/community/posts/:postId/comments", requireAuth, async (req, res) => {
+  try {
+    const post = await communityPostVisible(req.params.postId, req.user.id);
+    if (!post) return res.status(404).json({ ok:false, error:"Post not found." });
+    const { data, error } = await supabase.from("community_comments")
+      .select("id,post_id,user_id,author_display_name,body,created_at,edited_at")
+      .eq("post_id", post.id).is("deleted_at", null)
+      .order("created_at", { ascending:true }).limit(100);
+    if (error) throw error;
+    return res.json({ ok:true, comments:data || [] });
+  } catch (error) {
+    console.error("[COMMUNITY] Comments load failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not load comments." });
+  }
+});
+
+app.post("/api/v1/community/posts/:postId/comments", requireAuth, async (req, res) => {
+  try {
+    const body = communityText(req.body?.body, 2000);
+    if (!body) return res.status(400).json({ ok:false, error:"Comment text is required." });
+    const post = await communityPostVisible(req.params.postId, req.user.id);
+    if (!post) return res.status(404).json({ ok:false, error:"Post not found." });
+    const { data, error } = await supabase.from("community_comments").insert({
+      post_id:post.id, user_id:req.user.id, author_display_name:communityDisplayName(req), body
+    }).select("id,post_id,user_id,author_display_name,body,created_at,edited_at").single();
+    if (error) throw error;
+    const { count } = await supabase.from("community_comments").select("id", { count:"exact", head:true })
+      .eq("post_id", post.id).is("deleted_at", null);
+    await supabase.from("community_posts").update({ comment_count:count || 0 }).eq("id", post.id);
+    return res.status(201).json({ ok:true, comment:data, comment_count:count || 0 });
+  } catch (error) {
+    console.error("[COMMUNITY] Comment create failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not publish comment." });
+  }
+});
+
+app.delete("/api/v1/community/comments/:commentId", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("community_comments")
+      .update({ deleted_at:new Date().toISOString() })
+      .eq("id", req.params.commentId).eq("user_id", req.user.id).is("deleted_at", null)
+      .select("id,post_id").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok:false, error:"Comment not found or you do not own it." });
+    const { count } = await supabase.from("community_comments").select("id", { count:"exact", head:true })
+      .eq("post_id", data.post_id).is("deleted_at", null);
+    await supabase.from("community_posts").update({ comment_count:count || 0 }).eq("id", data.post_id);
+    return res.json({ ok:true, deleted:true, comment_count:count || 0 });
+  } catch (error) {
+    console.error("[COMMUNITY] Comment delete failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not delete comment." });
+  }
+});
+
+app.post("/api/v1/community/reports", requireAuth, async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || "other");
+    const allowed = new Set(["spam","harassment","hate","sexual","violence","copyright","other"]);
+    const postId = req.body?.post_id || null;
+    const commentId = req.body?.comment_id || null;
+    if (!allowed.has(reason) || Boolean(postId) === Boolean(commentId)) {
+      return res.status(400).json({ ok:false, error:"Choose one post or comment and a valid report reason." });
+    }
+    if (postId && !await communityPostVisible(postId, req.user.id)) return res.status(404).json({ ok:false, error:"Post not found." });
+    if (commentId) {
+      const { data: comment } = await supabase.from("community_comments").select("id")
+        .eq("id", commentId).is("deleted_at", null).maybeSingle();
+      if (!comment) return res.status(404).json({ ok:false, error:"Comment not found." });
+    }
+    const { data, error } = await supabase.from("community_reports").insert({
+      reporter_id:req.user.id, post_id:postId, comment_id:commentId, reason,
+      details:communityText(req.body?.details, 1000)
+    }).select("id,status,created_at").single();
+    if (error) throw error;
+    return res.status(201).json({ ok:true, report:data });
+  } catch (error) {
+    console.error("[COMMUNITY] Report failed:", error.message);
+    return res.status(500).json({ ok:false, error:"Could not submit report." });
+  }
+});
+
+// ==========================================
+// END COMMUNITY FEED API
+// ==========================================
+
+
 app.listen(PORT, () => {
   console.log(
     `Sambath AI Music Backend 3.0.0 running on port ${PORT}`
