@@ -594,6 +594,36 @@ app.get("/api/v1/music/ace-health", async (req, res) => {
   }
 });
 
+// Build section-aware vocal delivery notes without modifying the user's lyrics.
+function buildVocalSectionGuide(lyrics) {
+  const sections = [];
+  const classify = (name) => {
+    const key = name.toLowerCase();
+    if (/pre.?chorus|build/.test(key)) return "prechorus";
+    if (/chorus|hook|refrain/.test(key)) return "chorus";
+    if (/bridge/.test(key)) return "bridge";
+    if (/outro|ending/.test(key)) return "outro";
+    if (/intro|opening/.test(key)) return "intro";
+    if (/verse/.test(key)) return "verse";
+    return "general";
+  };
+  for (const line of String(lyrics || "").split(/\\r?\\n/)) {
+    const heading = line.trim().match(/^\\[([^\\]]{1,60})\\]$/);
+    if (heading) sections.push({ name: heading[1].trim(), type: classify(heading[1]) });
+  }
+  if (!sections.length) return "No explicit section labels found; follow the natural emotional progression of the complete lyrics.";
+  const directions = {
+    intro: "begin gently and establish the song atmosphere",
+    verse: "use intimate storytelling delivery, clear words and restrained dynamics",
+    prechorus: "gradually increase intensity and anticipation toward the chorus",
+    chorus: "open the vocal tone, strengthen projection and communicate the main emotional message clearly",
+    bridge: "create a natural contrast in tone or dynamics, then prepare the final chorus",
+    outro: "ease intensity naturally and give the ending emotional resolution",
+    general: "follow the meaning and natural phrasing of this section"
+  };
+  return sections.slice(0, 16).map(section => section.name + ": " + directions[section.type]).join("; ");
+}
+
 // Generate music - login required
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
@@ -738,6 +768,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       vocalDescription,
       `Sing naturally in ${languageNames[vocalLanguage] || "the requested language"}; preserve the original lyrics exactly; use human-like breaths, phrasing, dynamics and emotional expression; articulate every word clearly; avoid robotic or flat delivery`,
       `Tempo ${bpm} BPM`
+      `Section-aware vocal delivery guide: ${buildVocalSectionGuide(lyrics)}. Keep the supplied lyrics unchanged; vary phrasing and dynamics by section without adding, deleting or rewriting words.`
     ].filter(Boolean).join(", ");
 
     const payload = {
