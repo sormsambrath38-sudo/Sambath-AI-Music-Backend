@@ -639,6 +639,86 @@ app.post("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
+// Admin AI Finance Advisor — analyzes only recorded finance entries.
+const financeAdvisorRateBuckets = new Map();
+app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    if (!AI_CHAT_URL || !AI_CHAT_KEY || !AI_CHAT_MODEL) {
+      return res.status(503).json({ ok:false, code:"AI_PROVIDER_NOT_CONFIGURED", error:"AI finance advisor is not configured on the server." });
+    }
+    const period = String(req.body?.period || "30d");
+    const allowedPeriods = new Set(["today","month","7d","30d","90d","all"]);
+    if (!allowedPeriods.has(period)) return res.status(400).json({ ok:false, error:"Unsupported finance period." });
+    const userKey = String(req.user.id);
+    const now = Date.now();
+    const recent = (financeAdvisorRateBuckets.get(userKey) || []).filter(t => now - t < 60000);
+    if (recent.length >= 4) return res.status(429).json({ ok:false, error:"Finance AI limit reached. Please wait one minute." });
+    recent.push(now);
+    financeAdvisorRateBuckets.set(userKey, recent);
+
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone:"Asia/Phnom_Penh", year:"numeric", month:"2-digit", day:"2-digit" })
+      .formatToParts(new Date()).reduce((out,p)=>{out[p.type]=p.value;return out;},{});
+    let from = null;
+    if (period === "today") from = new Date(parts.year+"-"+parts.month+"-"+parts.day+"T00:00:00+07:00");
+    else if (period === "month") from = new Date(parts.year+"-"+parts.month+"-01T00:00:00+07:00");
+    else if (period === "7d") from = new Date(now-7*86400000);
+    else if (period === "30d") from = new Date(now-30*86400000);
+    else if (period === "90d") from = new Date(now-90*86400000);
+
+    let query = supabase.from("admin_financial_entries")
+      .select("entry_type,category,amount_usd,currency,source,occurred_at")
+      .order("occurred_at",{ascending:false}).limit(1000);
+    if (from) query = query.gte("occurred_at",from.toISOString());
+    const {data,error} = await query;
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ok:false,code:"FINANCE_MIGRATION_REQUIRED",error:"Finance database migration has not been applied yet."});
+      }
+      throw error;
+    }
+    const entries = data || [];
+    const revenue = entries.filter(x=>x.entry_type==="revenue").reduce((n,x)=>n+Number(x.amount_usd||0),0);
+    const expenses = entries.filter(x=>x.entry_type==="expense").reduce((n,x)=>n+Number(x.amount_usd||0),0);
+    const byCategory = {};
+    for (const item of entries) {
+      const key = item.entry_type + ": " + item.category;
+      byCategory[key] = (byCategory[key] || 0) + Number(item.amount_usd || 0);
+    }
+    const financeData = {
+      currency:"USD", period, records_analyzed:entries.length,
+      possibly_truncated:entries.length === 1000,
+      recorded_revenue_usd:Number(revenue.toFixed(2)),
+      recorded_expenses_usd:Number(expenses.toFixed(2)),
+      recorded_net_usd:Number((revenue-expenses).toFixed(2)),
+      totals_by_category:Object.entries(byCategory).map(([category,amount])=>({category,amount_usd:Number(amount.toFixed(2))}))
+    };
+    const response = await fetch(AI_CHAT_URL,{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+AI_CHAT_KEY},
+      body:JSON.stringify({
+        model:AI_CHAT_MODEL,temperature:0.2,
+        messages:[
+          {role:"system",content:"You are Sambath AI Music's careful finance analyst. Analyze only the supplied recorded figures. Never invent revenue, expenses, payments, provider bills, users, margins or trends. Explicitly say the ledger may be incomplete because it contains manually recorded entries only. Do not treat credit consumption as cash revenue. Distinguish confirmed facts from estimates and missing data. Give concise Khmer advice with: (1) recorded result, (2) largest recorded expense categories, (3) missing data needed for reliable profit/loss, (4) practical next actions. If records_analyzed is zero, say there is insufficient data and do not claim the business is profitable or losing money."},
+          {role:"user",content:"Analyze this finance ledger snapshot. It is not a complete accounting system and may be truncated.\\n"+JSON.stringify(financeData)}
+        ]
+      })
+    });
+    const raw = await response.text();
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch {}
+    if (!response.ok) {
+      console.error("[FINANCE AI] Provider error:",response.status,raw.slice(0,300));
+      return res.status(502).json({ok:false,error:"AI finance analysis provider failed."});
+    }
+    const answer = payload?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) return res.status(502).json({ok:false,error:"AI finance advisor returned an empty response."});
+    return res.json({ok:true,model:AI_CHAT_MODEL,finance_data:financeData,answer:answer.trim()});
+  } catch (error) {
+    console.error("[FINANCE AI] Request failed:",error.message);
+    return res.status(500).json({ok:false,error:"Could not analyze finance records."});
+  }
+});
+
 // Operational readiness alerts. These are configuration checks, not intrusion detection.
 app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
   const checks = [
