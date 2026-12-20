@@ -13,7 +13,7 @@ where table_schema in ('public','storage')
   and table_name in (
     'profiles','music_jobs','music_assets','song_metadata',
     'subscription_plans','user_subscriptions','payment_transactions',
-    'credit_wallets','credit_transactions','ai_generation_usage_events',
+    'credit_wallets','credit_transactions','user_credit_wallets','credit_ledger','credit_cost_rules','credit_reservations','ai_generation_usage_events',
     'music_job_provider_tasks','song_lyric_timings',
     'community_posts','community_comments','community_reports',
     'community_user_blocks','objects','buckets'
@@ -32,7 +32,7 @@ where n.nspname in ('public','storage')
   and t.relname in (
     'profiles','music_jobs','music_assets','song_metadata',
     'subscription_plans','user_subscriptions','payment_transactions',
-    'credit_wallets','credit_transactions','ai_generation_usage_events',
+    'credit_wallets','credit_transactions','user_credit_wallets','credit_ledger','credit_cost_rules','credit_reservations','ai_generation_usage_events',
     'music_job_provider_tasks','song_lyric_timings'
   )
 order by n.nspname, t.relname, c.conname;
@@ -45,7 +45,7 @@ where schemaname in ('public','storage')
   and tablename in (
     'profiles','music_jobs','music_assets','song_metadata',
     'subscription_plans','user_subscriptions','payment_transactions',
-    'credit_wallets','credit_transactions','ai_generation_usage_events',
+    'credit_wallets','credit_transactions','user_credit_wallets','credit_ledger','credit_cost_rules','credit_reservations','ai_generation_usage_events',
     'music_job_provider_tasks','song_lyric_timings',
     'community_posts','community_comments','community_reports',
     'community_user_blocks','objects'
