@@ -18,7 +18,7 @@ Each wallet separates plan allowance from purchased top-ups. At usage time, cons
 - The server is authoritative. Never trust a client-supplied price, credit amount, plan status, user ID or successful-payment flag.
 
 ## Usage and refunds
-Before starting a chargeable operation, show the credit cost. Reserve/deduct credits atomically with an idempotency key. Finalize the usage when the job/download succeeds. If a generation fails due to a platform/provider failure, issue a matching refund ledger entry. Never refund merely because a user dislikes a successful result unless a published refund policy says so. Duplicate requests must not double-charge or double-refund.
+Before starting a chargeable operation, show the credit cost. Reserve credits atomically with an idempotency key before submitting the operation. A reservation reduces available balance but does not deduct the wallet. Settle/deduct only after the backend confirms provider acceptance (or the applicable operation succeeds). Release an unaccepted reservation. If an accepted generation later reaches a confirmed failed state, issue a matching refund ledger entry exactly once. Never refund merely because a user dislikes a successful result unless a published refund policy says so. Duplicate requests must not double-charge or double-refund.
 
 ## Payment lifecycle
 Create a pending payment on the server using a plan or top-up SKU from a server-owned catalog. Verify provider callback signatures and confirm payment status with the provider before activating the subscription or adding purchased credits. Process callbacks idempotently. A browser return/redirect is not proof of payment. Keep payment secrets only in backend environment variables.
@@ -30,4 +30,4 @@ Create a pending payment on the server using a plan or top-up SKU from a server-
 4. Add automated tests for monthly renewals, multi-month subscriptions, duplicate callbacks, expired plans, insufficient balance, provider failure and two-user isolation.
 5. Apply reviewed SQL migrations to the intended Supabase project, then test with sandbox transactions before enabling live payments.
 
-The migration adds schema only. It does not activate plans, set prices, connect ABA PayWay, or change existing balances.
+The migrations add schema and backend RPC foundations only. Credit costs and plan allowances are not seeded. The current generation route is not yet wired to reserve/settle/refund, and no customer credit deductions occur. They do not activate plans, set prices, connect ABA PayWay, or change existing balances.
