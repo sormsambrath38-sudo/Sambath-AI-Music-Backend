@@ -327,11 +327,17 @@ async function requireAuth(req, res, next) {
   });
     }
 
+    let tokenClaims = {};
+    try {
+      const tokenParts = token.split(".");
+      if (tokenParts.length === 3) tokenClaims = JSON.parse(Buffer.from(tokenParts[1], "base64url").toString("utf8"));
+    } catch {}
     req.user = {
       id: authData.user.id,
       email: authData.user.email,
       role: profile.role,
-      credits: profile.credits
+      credits: profile.credits,
+      aal: tokenClaims.aal || "aal1"
     };
 
     next();
@@ -344,14 +350,37 @@ async function requireAuth(req, res, next) {
 }
 
 // Admin authorization middleware
-function requireAdmin(req, res, next) {
+async function writeAdminSecurityEvent(eventType, req, details = {}) {
+  try {
+    const { error } = await supabase.from("admin_security_events").insert({
+      actor_id: req.user?.id || null,
+      actor_email: String(req.user?.email || "").slice(0,254) || null,
+      event_type: eventType,
+      route: String(req.originalUrl || req.path || "").split("?")[0].slice(0,180),
+      ip_address: String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0,64) || null,
+      user_agent: String(req.headers["user-agent"] || "").slice(0,300) || null,
+      details
+    });
+    if (error) console.error("[ADMIN SECURITY AUDIT]", error.message);
+  } catch (error) {
+    console.error("[ADMIN SECURITY AUDIT]", error.message);
+  }
+}
+
+const ADMIN_REQUIRE_MFA = String(process.env.ADMIN_REQUIRE_MFA || "false").toLowerCase() === "true";
+async function requireAdmin(req, res, next) {
   if (String(req.user?.role || "").toLowerCase() !== "admin") {
+    await writeAdminSecurityEvent("admin_access_denied", req, { reason:"role_not_admin" });
+    return res.status(403).json({ ok:false, error:"Admin access required" });
+  }
+  if (ADMIN_REQUIRE_MFA && req.user?.aal !== "aal2") {
+    await writeAdminSecurityEvent("admin_mfa_required", req, { reason:"aal2_required" });
     return res.status(403).json({
-      ok: false,
-      error: "Admin access required"
+      ok:false, code:"ADMIN_MFA_REQUIRED",
+      error:"Admin access requires a verified MFA session (AAL2). Sign in again after completing MFA."
     });
   }
-
+  await writeAdminSecurityEvent("admin_access_granted", req, { aal:req.user?.aal || "aal1" });
   next();
 }
 app.get("/health", (req, res) => {
@@ -716,6 +745,39 @@ app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req
   } catch (error) {
     console.error("[FINANCE AI] Request failed:",error.message);
     return res.status(500).json({ok:false,error:"Could not analyze finance records."});
+  }
+});
+
+
+// Admin Security Center — recent audit events and rule-based warnings.
+app.get("/api/v1/admin/security", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const since = new Date(Date.now() - 30 * 86400000).toISOString();
+    const { data, error } = await supabase.from("admin_security_events")
+      .select("id,actor_id,actor_email,event_type,route,ip_address,user_agent,details,created_at")
+      .gte("created_at", since).order("created_at", { ascending:false }).limit(200);
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ok:false,code:"SECURITY_MIGRATION_REQUIRED",error:"Admin security audit migration has not been applied yet."});
+      }
+      throw error;
+    }
+    const events = data || [];
+    const denied = events.filter(x=>x.event_type==="admin_access_denied" || x.event_type==="admin_mfa_required");
+    const byIp = new Map();
+    for (const item of denied) {
+      const ip = item.ip_address || "unknown";
+      byIp.set(ip,(byIp.get(ip)||0)+1);
+    }
+    const repeatedIps = [...byIp.entries()].filter(([,count])=>count>=5).map(([ip,count])=>({ip,count}));
+    const warnings = [];
+    if (denied.length >= 5) warnings.push({severity:"high",message:"មានការបដិសេធ Admin access ច្រើនដងក្នុង 30 ថ្ងៃ។ សូមពិនិត្យ Audit Log។"});
+    if (repeatedIps.length) warnings.push({severity:"high",message:"មាន IP ដែលបរាជ័យចូល Admin យ៉ាងហោចណាស់ 5 ដង។"});
+    if (!ADMIN_REQUIRE_MFA) warnings.push({severity:"medium",message:"ADMIN_REQUIRE_MFA មិនទាន់បើកនៅ Backend។ សូមបើក MFA សម្រាប់ Admin ហើយកំណត់ ADMIN_REQUIRE_MFA=true បន្ទាប់ពីសាកល្បង AAL2។"});
+    return res.json({ok:true,generated_at:new Date().toISOString(),period_days:30,events,summary:{total_events:events.length,denied_attempts:denied.length,granted_admin_requests:events.filter(x=>x.event_type==="admin_access_granted").length,unique_denied_ips:byIp.size},warnings,policy:{mfa_required:ADMIN_REQUIRE_MFA,audit_limit:200}});
+  } catch (error) {
+    console.error("[ADMIN SECURITY]",error.message);
+    return res.status(500).json({ok:false,error:"Could not load Admin security events."});
   }
 });
 
