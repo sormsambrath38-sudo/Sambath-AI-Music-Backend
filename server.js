@@ -1248,9 +1248,11 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   tempo = 65,
   duration_seconds = 180,
   instrumental = false,
-  rights_confirmed = false
+  rights_confirmed = false,
+  provider: rawProvider = "ace-step"
 } = req.body || {};
 const vocal = String(rawVocal).trim().toLowerCase();
+const provider = String(rawProvider).trim().toLowerCase();
 
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({
@@ -1399,6 +1401,62 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       "Create an original composition and arrangement. Do not reproduce, interpolate, imitate, or closely resemble any existing copyrighted song, melody, recording, or identifiable artist performance.",
       `Section-aware vocal delivery guide: ${buildVocalSectionGuide(lyrics)}. Keep the supplied lyrics unchanged; vary phrasing and dynamics by section without adding, deleting or rewriting words.`
     ].filter(Boolean).join(", ");
+
+    if (!["ace-step","heartmula"].includes(provider)) return res.status(400).json({ ok:false, error:"Unsupported music provider selection." });
+
+    if (provider === "heartmula") {
+      if (!HEARTMULA_API_KEY) return res.status(503).json({ ok:false, code:"HEARTMULA_NOT_CONFIGURED", error:"HeartMuLa is not configured on the server." });
+      if (instrumental) return res.status(400).json({ ok:false, code:"HEARTMULA_VOCALS_REQUIRED", error:"HeartMuLa song generation requires lyrics and does not currently support instrumental-only requests." });
+      if (durationSeconds > 360) return res.status(400).json({ ok:false, code:"HEARTMULA_DURATION_LIMIT", error:"HeartMuLa supports a target duration up to 360 seconds (6 minutes)." });
+      if (lyrics.length > 12000) return res.status(400).json({ ok:false, error:"HeartMuLa lyrics must be 12,000 characters or fewer." });
+      if (title.trim().length > 120) return res.status(400).json({ ok:false, error:"HeartMuLa titles must be 120 characters or fewer." });
+      const heartStyle = [
+        styleDirections[music_style.trim()] || music_style.trim(),
+        moodDirections[moodKey] || mood.trim(),
+        song_description.trim(),
+        vocalDescription,
+        "Sing in " + (languageNames[vocalLanguage] || "the language of the supplied lyrics") + " with clear natural pronunciation.",
+        "Tempo " + bpm + " BPM."
+      ].filter(Boolean).join(", ").slice(0,2000);
+      const idempotencyKey = String(req.get("Idempotency-Key") || crypto.randomUUID());
+      const validIdempotencyKey = idempotencyKey.length >= 1 && idempotencyKey.length <= 128 && Array.from(idempotencyKey).every(ch => ch.charCodeAt(0) >= 33 && ch.charCodeAt(0) <= 126);
+      if (!validIdempotencyKey) return res.status(400).json({ ok:false, code:"INVALID_IDEMPOTENCY_KEY", error:"A valid Idempotency-Key (1–128 visible ASCII characters) is required." });
+      const generationRequestStartedAt = new Date().toISOString();
+      const heartResponse = await fetch(HEARTMULA_API_URL + "/v1/generate", {
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "Authorization":"Bearer " + HEARTMULA_API_KEY, "Idempotency-Key":idempotencyKey },
+        body:JSON.stringify({ model:"heartmula-v1", title:title.trim(), style:heartStyle, lyrics, duration:durationSeconds })
+      });
+      const heartRaw = await heartResponse.text();
+      let heartData = null;
+      try { heartData = heartRaw ? JSON.parse(heartRaw) : null; } catch {}
+      if (!heartResponse.ok || heartData?.ok !== true || !heartData?.data?.id) {
+        const providerError = heartData?.error || {};
+        const providerCode = typeof providerError === "object" ? providerError.code : "HEARTMULA_REQUEST_FAILED";
+        const providerMessage = typeof providerError === "object" ? providerError.message : providerError;
+        console.error("[HEARTMULA GENERATE] Provider rejected request:", { status:heartResponse.status, code:providerCode || null });
+        const status = heartResponse.status === 402 ? 402 : heartResponse.status === 429 ? 429 : heartResponse.status === 422 ? 400 : heartResponse.status === 401 ? 503 : 502;
+        return res.status(status).json({ ok:false, code:providerCode || "HEARTMULA_REQUEST_FAILED", error:status === 402 ? "HeartMuLa requires an active API plan and sufficient HeartMuLa credits (10 credits per song)." : status === 429 ? "HeartMuLa is rate-limiting requests. Please wait and try again." : status === 400 ? (providerMessage || "HeartMuLa rejected the song details.") : "HeartMuLa could not start the song. Please check provider readiness and try again." });
+      }
+      const providerTaskId = String(heartData.data.id);
+      const localTaskId = "hm_" + providerTaskId;
+      const { data: createResult, error: createError } = await supabase.rpc("create_music_job_with_metadata", {
+        p_task_id:localTaskId, p_user_id:req.user.id, p_title:title.trim(), p_lyrics:lyrics,
+        p_song_description:song_description.trim(), p_vocal:vocal, p_mood:mood.trim(),
+        p_music_style:music_style.trim(), p_tempo:bpm, p_instrumental:false
+      });
+      if (createError || !createResult || createResult.ok !== true) {
+        console.error("[HEARTMULA JOB SAVE] Provider task accepted but job metadata save failed:", { taskId:providerTaskId, error:createError?.message || "not confirmed" });
+        return res.status(500).json({ ok:false, code:"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song and may have used 10 provider credits, but SAMBATH AI MUSIC could not confirm the library record. Do not press Generate again; contact support with this Job ID." });
+      }
+      const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId });
+      if (mappingError) {
+        console.error("[HEARTMULA JOB MAP] Provider task accepted but provider mapping save failed:", mappingError.message);
+        return res.status(500).json({ ok:false, code:"MUSIC_PROVIDER_MAPPING_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song, but its provider task link could not be saved. Do not generate again; contact support with this Job ID." });
+      }
+      await recordAiGenerationAccepted({ taskId:localTaskId, userId:req.user.id, provider:"heartmula", model:"heartmula-v1", gpuType:null, requestedDurationSeconds:durationSeconds, inferenceSteps:null, thinking:false, requestStartedAt:generationRequestStartedAt });
+      return res.status(202).json({ ok:true, job_id:localTaskId, provider:"heartmula", status:heartData.data.status || "pending", title:title.trim(), metadata_saved:true, version_number:1, provider_credits:10 });
+    }
 
     const payload = {
       prompt,
