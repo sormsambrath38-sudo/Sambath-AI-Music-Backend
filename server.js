@@ -1647,7 +1647,44 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
-    // 4. No saved audio: check ACE-Step
+    // 4. Resolve provider mapping. Missing migration is a safe, explicit error.
+    const { data: providerMapping, error: providerMappingError } = await supabase.from("music_job_provider_tasks")
+      .select("provider,provider_task_id").eq("local_task_id", savedJob.task_id).maybeSingle();
+    if (providerMappingError) {
+      console.error("[MUSIC PROVIDER MAP] Lookup failed:", providerMappingError.message);
+      return res.status(503).json({ ok:false, code:"MUSIC_PROVIDER_MAPPING_MIGRATION_REQUIRED", error:"Music provider mapping is not ready. The backend administrator must apply the approved provider-task migration before deploying this feature." });
+    }
+
+    if (providerMapping?.provider === "heartmula") {
+      if (!HEARTMULA_API_KEY) return res.status(503).json({ ok:false, code:"HEARTMULA_NOT_CONFIGURED", error:"HeartMuLa is not configured on the server." });
+      const heartTaskResponse = await fetch(HEARTMULA_API_URL + "/v1/tasks/" + encodeURIComponent(providerMapping.provider_task_id), {
+        method:"GET", headers:{ Authorization:"Bearer " + HEARTMULA_API_KEY }
+      });
+      const heartRaw = await heartTaskResponse.text();
+      let heartTaskPayload = null;
+      try { heartTaskPayload = heartRaw ? JSON.parse(heartRaw) : null; } catch {}
+      if (!heartTaskResponse.ok || heartTaskPayload?.ok !== true || !heartTaskPayload?.data) {
+        console.error("[HEARTMULA TASK] Status lookup failed:", { status:heartTaskResponse.status, taskId:providerMapping.provider_task_id });
+        return res.status(502).json({ ok:false, code:"HEARTMULA_TASK_LOOKUP_FAILED", error:"Could not check the HeartMuLa task status. Please try again later." });
+      }
+      const heartTask = heartTaskPayload.data;
+      let heartStatus = "processing";
+      let heartAudio = null;
+      if (heartTask.status === "succeeded") {
+        heartAudio = await saveHeartMuLaAudioToStorage(savedJob.task_id, userId, providerMapping.provider_task_id);
+        heartStatus = heartAudio ? "completed" : "processing";
+      } else if (heartTask.status === "failed") {
+        heartStatus = "failed";
+      }
+      await supabase.from("music_jobs").update({ status:heartStatus }).eq("task_id", savedJob.task_id).eq("user_id", userId);
+      await updateAiGenerationUsage(savedJob.task_id, heartStatus);
+      return res.json({
+        ok:true, job_id:savedJob.task_id, title:savedJob.title, provider:"heartmula",
+        status:heartStatus, audio_url:heartAudio ? "/api/v1/music/jobs/" + encodeURIComponent(savedJob.task_id) + "/audio" : null
+      });
+    }
+
+    // 5. No saved audio and no HeartMuLa mapping: check ACE-Step.
     console.log("[MP3 DIAG] No saved audio. Checking ACE-Step.");
 
     const result = await aceRequest("/query_result", {
