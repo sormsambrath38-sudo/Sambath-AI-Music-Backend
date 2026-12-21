@@ -1362,7 +1362,22 @@ if (typeof music_style !== "string" || !music_style.trim()) {
           console.error("[CREDIT IDEMPOTENCY] Could not resolve existing job:", existingReservationError.message);
           return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_LOOKUP_FAILED", error:"Your earlier generation request may already have been accepted. Check My Songs before retrying." });
         }
-        const existingJobId = existingReservation?.reference_id;
+        let existingJobId = existingReservation?.reference_id;
+        // The best-effort reservation reference update can fail after the
+        // provider has accepted the task. The provider mapping is the durable
+        // fallback and stores the exact reservation ID.
+        if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
+          const { data: existingMapping, error: existingMappingError } = await supabase
+            .from("music_job_provider_tasks")
+            .select("local_task_id")
+            .eq("reservation_id", reservationId)
+            .maybeSingle();
+          if (existingMappingError) {
+            console.error("[CREDIT IDEMPOTENCY] Could not resolve provider mapping:", existingMappingError.message);
+            return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_LOOKUP_FAILED", error:"Your earlier request may already have been accepted. Check My Songs before retrying." });
+          }
+          existingJobId = existingMapping?.local_task_id || null;
+        }
         if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
           return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_REFERENCE_MISSING", error:"Your earlier request was charged and accepted, but its job reference needs administrator reconciliation. Do not generate again." });
         }
