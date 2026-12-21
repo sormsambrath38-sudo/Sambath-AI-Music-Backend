@@ -1836,6 +1836,10 @@ app.put(
       });
       if (uploadError) throw uploadError;
 
+      const { data: signed, error: signedError } = await supabase.storage.from(bucketName)
+        .createSignedUrl(uploadedPath, 3600);
+      if (signedError || !signed?.signedUrl) throw signedError || new Error("Could not create media URL.");
+
       const { data: saved, error: saveError } = await supabase.from("community_posts").update({
         media_bucket: bucketName, media_path: uploadedPath, media_mime_type: mimeType, media_size: bytes.length,
         updated_at: new Date().toISOString()
@@ -1847,9 +1851,6 @@ app.put(
         const { error: cleanupError } = await supabase.storage.from(post.media_bucket).remove([post.media_path]);
         if (cleanupError) console.warn("[COMMUNITY MEDIA] Previous media cleanup failed:", cleanupError.message);
       }
-      const { data: signed, error: signedError } = await supabase.storage.from(bucketName)
-        .createSignedUrl(uploadedPath, 3600);
-      if (signedError || !signed?.signedUrl) throw signedError || new Error("Could not create media URL.");
       return res.json({ ok: true, media_url: signed.signedUrl, media_mime_type: saved.media_mime_type });
     } catch (error) {
       if (uploadedPath) {
