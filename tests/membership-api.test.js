@@ -6,13 +6,13 @@ const server = fs.readFileSync('server.js', 'utf8');
 const migration = fs.readFileSync('supabase/migrations/20261220110000_subscription_payments.sql', 'utf8');
 
 test('membership summary endpoint is authenticated and scoped to the signed-in user', () => {
-  assert.match(server, /app\\.get\\("\\/api\\/v1\\/account\\/membership",\\s*requireAuth/);
+  assert.ok(server.includes('app.get("/api/v1/account/membership", requireAuth'));
   assert.ok(server.includes('.eq("user_id",req.user.id)'));
   assert.ok(server.includes('plan:subscription_plans(code,display_name,billing_interval,amount,currency'));
 });
 
 test('membership plans endpoint is authenticated and returns only active catalog entries', () => {
-  assert.match(server, /app\\.get\\("\\/api\\/v1\\/membership\\/plans",\\s*requireAuth/);
+  assert.ok(server.includes('app.get("/api/v1/membership/plans", requireAuth'));
   assert.ok(server.includes('.eq("is_active",true)'));
 });
 
@@ -27,7 +27,7 @@ test('membership API does not expose payment credentials or activate payments', 
 });
 
 test('subscription tables are protected by RLS and own-user read policies', () => {
-  assert.match(migration, /alter table public\\.user_subscriptions enable row level security/i);
-  assert.match(migration, /users read own subscriptions/i);
-  assert.match(migration, /auth\\.uid\\(\\) = user_id/i);
+  assert.ok(migration.includes('alter table public.user_subscriptions enable row level security'));
+  assert.ok(migration.includes('users read own subscriptions'));
+  assert.ok(migration.includes('auth.uid() = user_id'));
 });
