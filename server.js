@@ -45,13 +45,6 @@ const supabase = supabaseReady
     })
   : null;
 
-function aceHeaders() {
-  return {
-    "Content-Type": "application/json",
-    ...(ACE_KEY ? { Authorization: `Bearer ${ACE_KEY}` } : {})
-  };
-}
-
 async function aceRequest(path, options = {}) {
   console.log("[ACE] Request started:", path);
   try {
