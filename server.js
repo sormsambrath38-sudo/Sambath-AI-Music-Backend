@@ -1579,10 +1579,16 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
       asset.mime_type || "audio/mpeg"
     );
 
+    const storedExtension = String(asset.object_path || "").split(".").pop().toLowerCase();
+    const safeExtension = ["mp3", "wav", "m4a", "aac", "ogg"].includes(storedExtension)
+      ? storedExtension
+      : (asset.mime_type === "audio/wav" ? "wav" : "audio");
+    const safeTaskName = String(req.params.id || "song").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
     res.setHeader(
       "Content-Disposition",
-      'attachment; filename="sambath-ai-music.mp3"'
+      `attachment; filename="SAMBATH-${safeTaskName}.${safeExtension}"`
     );
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition, Content-Type, Content-Length");
 
     res.setHeader(
       "Content-Length",
