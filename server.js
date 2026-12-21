@@ -28,6 +28,8 @@ app.use(express.json({ limit: "2mb" }));
 const PORT = process.env.PORT || 3000;
 const ACE_URL = (process.env.ACE_STEP_API_URL || "").replace(/\/+$/, "");
 const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
+const { createAceClient } = require("./lib/ace-client");
+const aceClient = createAceClient({ baseUrl: ACE_URL, apiKey: ACE_KEY });
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
@@ -51,45 +53,20 @@ function aceHeaders() {
 }
 
 async function aceRequest(path, options = {}) {
-  if (!ACE_URL) {
-    throw new Error("ACE_STEP_API_URL is not configured");
-  }
-
-  console.log("[MP3 DIAG] ACE fetch started:", path);
-
-  const response = await fetch(`${ACE_URL}${path}`, {
-    ...options,
-    headers: {
-      ...aceHeaders(),
-      ...(options.headers || {})
-    }
-  });
-
-  console.log("[MP3 DIAG] ACE HTTP response:", response.status);
-
-  const text = await response.text();
-
-  console.log("[MP3 DIAG] ACE response body length:", text.length);
-
-  let data;
+  console.log("[ACE] Request started:", path);
   try {
-    data = JSON.parse(text);
-  } catch (parseError) {
-    console.error("[MP3 DIAG] ACE JSON parse failed:", parseError.message);
-    throw new Error(`ACE-Step returned invalid JSON (${response.status})`);
+    const data = await aceClient.request(path, options);
+    console.log("[ACE] Request completed:", path);
+    return data;
+  } catch (error) {
+    console.error("[ACE] Request failed:", {
+      path,
+      code: error.code || "ACE_STEP_ERROR",
+      providerStatus: error.providerStatus || null,
+      message: error.message
+    });
+    throw error;
   }
-
-  if (!response.ok || data.code >= 400) {
-    throw new Error(
-      data.error ||
-      data.detail ||
-      `ACE-Step request failed (${response.status})`
-    );
-  }
-
-  console.log("[MP3 DIAG] ACE request completed successfully");
-
-  return data;
 }
 
 async function saveAudioToStorage(taskId, userId, audioFile) {
@@ -575,19 +552,20 @@ app.patch(
   }
 );
 
-app.get("/api/v1/music/ace-health", async (req, res) => {
+app.get("/api/v1/music/ace-health", requireAuth, requireAdmin, async (req, res) => {
   try {
-    const result = await aceRequest("/health", {
-      method: "GET"
-    });
-
-    res.json({
+    const result = await aceRequest("/health", { method: "GET" });
+    return res.json({
       ok: true,
-      ace_step: result
+      provider: "ace-step",
+      health: result
     });
   } catch (error) {
-    res.status(502).json({
+    return res.status(error.providerStatus === 404 ? 502 : 503).json({
       ok: false,
+      provider: "ace-step",
+      code: error.code || "ACE_STEP_HEALTH_FAILED",
+      provider_status: error.providerStatus || null,
       error: error.message
     });
   }
