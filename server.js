@@ -847,9 +847,8 @@ app.get("/api/v1/admin/security", requireAuth, requireAdmin, async (req, res) =>
 app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
   const checks = [
     { id:"supabase", label:"Supabase connection configuration", ok:supabaseReady, severity:"critical", detail:supabaseReady?"Server credentials are configured.":"SUPABASE_URL or SUPABASE_SECRET_KEY is missing." },
-    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(HEARTMULA_API_KEY), severity:"high", detail:HEARTMULA_API_KEY?"HeartMuLa API key is configured.":"HEARTMULA_API_KEY is missing." },
-    { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." },
-    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(process.env.HEARTMULA_API_KEY), severity:"medium", detail:process.env.HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity is not verified here.":"HEARTMULA_API_KEY is not configured." }
+    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(HEARTMULA_API_KEY), severity:"high", detail:HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity and available credits are checked separately by the HeartMuLa account diagnostic.":"HEARTMULA_API_KEY is missing." },
+    { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." }
   ];
   res.json({ ok:true, generated_at:new Date().toISOString(), alert_count:checks.filter(x=>!x.ok).length, checks });
 });
