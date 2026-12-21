@@ -14,7 +14,7 @@ const providerCall = route.indexOf('heartMuLaFetch("/v1/generate"');
 assert.ok(settledGuard >= 0, "Settled idempotent retries must have a dedicated guard.");
 assert.ok(providerCall > settledGuard, "Settled retries must be handled before any provider generation request.");
 assert.match(route, /\.from\("credit_reservations"\)[\s\S]*?\.select\("reference_id"\)/, "Settled retry must resolve its original job reference.");
-assert.match(route, /\\.from\\("music_job_provider_tasks"\\)[\\s\\S]*?\\.eq\\("reservation_id", reservationId\\)/, "Settled retry must fall back to the durable provider mapping when the reservation reference update failed.");
+assert.ok(route.includes('.from("music_job_provider_tasks")') && route.includes('.eq("reservation_id", reservationId)'), "Settled retry must fall back to the durable provider mapping when the reservation reference update failed.");
 assert.match(route, /reused:true[\s\S]*?job_id:String\(existingJobId\)/, "Settled retry must return the existing job ID.");
 assert.match(route, /reservationResult\.status !== "reserved"/, "Only a live reservation may proceed to provider generation.");
 
