@@ -15,7 +15,7 @@ assert.ok(settledGuard >= 0, "Settled idempotent retries must have a dedicated g
 assert.ok(providerCall > settledGuard, "Settled retries must be handled before any provider generation request.");
 assert.match(route, /\.from\("credit_reservations"\)[\s\S]*?\.select\("reference_id"\)/, "Settled retry must resolve its original job reference.");
 assert.ok(route.includes('.from("music_job_provider_tasks")') && route.includes('.eq("reservation_id", reservationId)'), "Settled retry must fall back to the durable provider mapping when the reservation reference update failed.");
-assert.match(route, /reused:true[\s\S]*?job_id:String\(existingJobId\)/, "Settled retry must return the existing job ID.");
+assert.match(route, /reused:true[\s\S]*?job_id:existingJob\.task_id/, "Settled retry must return the verified existing job ID.");
 assert.match(route, /\.from\("music_jobs"\)[\s\S]*?\.eq\("user_id", req\.user\.id\)[\s\S]*?\.maybeSingle\(\)/, "A reused job must be verified in the requesting user's music library.");
 assert.match(route, /IDEMPOTENCY_JOB_NOT_SAVED/, "A missing local song record must trigger safe reconciliation, not a false success.");
 assert.match(route, /reservationResult\.status !== "reserved"/, "Only a live reservation may proceed to provider generation.");
