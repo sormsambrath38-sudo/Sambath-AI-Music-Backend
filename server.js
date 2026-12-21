@@ -1348,7 +1348,67 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       }
       const reservationId=reservationResult.reservation_id;
       if(!reservationId) return res.status(503).json({ok:false,code:"CREDIT_RESERVATION_ID_MISSING",error:"Credit reservation could not be confirmed. No music request was sent."});
-      if(!["reserved","settled"].includes(reservationResult.status)){
+      // A settled reservation means the provider already accepted this exact
+      // idempotent request. Return its existing job instead of starting another
+      // provider request or creating a duplicate local song.
+      if (reservationResult.status === "settled" && reservationResult.reused === true) {
+        const { data: existingReservation, error: existingReservationError } = await supabase
+          .from("credit_reservations")
+          .select("reference_id")
+          .eq("id", reservationId)
+          .eq("user_id", req.user.id)
+          .maybeSingle();
+        if (existingReservationError) {
+          console.error("[CREDIT IDEMPOTENCY] Could not resolve existing job:", existingReservationError.message);
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_LOOKUP_FAILED", error:"Your earlier generation request may already have been accepted. Check My Songs before retrying." });
+        }
+        let existingJobId = existingReservation?.reference_id;
+        // The best-effort reservation reference update can fail after the
+        // provider has accepted the task. The provider mapping is the durable
+        // fallback and stores the exact reservation ID.
+        if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
+          const { data: existingMapping, error: existingMappingError } = await supabase
+            .from("music_job_provider_tasks")
+            .select("local_task_id")
+            .eq("reservation_id", reservationId)
+            .maybeSingle();
+          if (existingMappingError) {
+            console.error("[CREDIT IDEMPOTENCY] Could not resolve provider mapping:", existingMappingError.message);
+            return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_LOOKUP_FAILED", error:"Your earlier request may already have been accepted. Check My Songs before retrying." });
+          }
+          existingJobId = existingMapping?.local_task_id || null;
+        }
+        if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_REFERENCE_MISSING", error:"Your earlier request was charged and accepted, but its job reference needs administrator reconciliation. Do not generate again." });
+        }
+
+        // Verify the owner-scoped local song row before reporting a successful
+        // reuse. Provider acceptance alone does not prove metadata was saved.
+        const { data: existingJob, error: existingJobError } = await supabase
+          .from("music_jobs")
+          .select("task_id,title,status")
+          .eq("task_id", String(existingJobId))
+          .eq("user_id", req.user.id)
+          .maybeSingle();
+        if (existingJobError) {
+          console.error("[CREDIT IDEMPOTENCY] Could not verify saved job:", existingJobError.message);
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_VERIFY_FAILED", error:"Your earlier request may already have been accepted. Check My Songs or contact support; do not generate again." });
+        }
+        if (!existingJob) {
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_NOT_SAVED", job_id:String(existingJobId), error:"HeartMuLa accepted your earlier request, but its song record is missing and needs administrator reconciliation. Do not generate again." });
+        }
+
+        return res.status(202).json({
+          ok:true,
+          reused:true,
+          job_id:existingJob.task_id,
+          provider:"heartmula",
+          status:existingJob.status || "accepted",
+          title:existingJob.title || title.trim(),
+          metadata_saved:true
+        });
+      }
+      if (reservationResult.status !== "reserved") {
         return res.status(409).json({ok:false,code:"IDEMPOTENCY_KEY_CLOSED",error:"This generation request was already closed. Start a new request to try again."});
       }
       const generationRequestStartedAt = new Date().toISOString();

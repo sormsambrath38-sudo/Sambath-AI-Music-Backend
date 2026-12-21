@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js",
-    "test": "node tests/api-route-contract.test.js && node tests/frontend-backend-api-contract.test.js"
+    "test": "node tests/api-route-contract.test.js && node tests/frontend-backend-api-contract.test.js && node tests/generation-idempotency.test.js && node tests/credit-wallet-sql-contract.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",
