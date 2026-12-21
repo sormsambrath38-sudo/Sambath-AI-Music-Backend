@@ -1900,7 +1900,7 @@ app.put("/api/v1/music/jobs/:id/artwork",
         .eq("user_id", req.user.id).eq("is_primary", true).maybeSingle();
       if (existingError) throw existingError;
       const safeTaskId = Buffer.from(job.task_id, "utf8").toString("hex").slice(0, 100);
-      uploadedPath = \`\${req.user.id}/artwork/\${safeTaskId}-\${Date.now()}.\${format.extension}\`;
+      uploadedPath = `${req.user.id}/artwork/${safeTaskId}-${Date.now()}.${format.extension}`;
       const bucketName = "music-audio";
       const { error: uploadError } = await supabase.storage.from(bucketName).upload(uploadedPath, bytes, {
         contentType: format.mimeType, cacheControl: "3600", upsert: false
