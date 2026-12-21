@@ -9,23 +9,23 @@ const migration = fs.readFileSync(
 );
 
 test('provider task mapping stores the exact reservation UUID', () => {
-  assert.match(server, /music_job_provider_tasks[sS]{0,220}reservation_id:s*reservationId/);
+  assert.ok(server.includes('reservation_id:reservationId'));
   assert.match(migration, /add column if not exists reservation_id uuid/i);
-  assert.match(migration, /references public\.credit_reservations\(id\)/i);
+  assert.match(migration, /references public\\.credit_reservations\\(id\\)/i);
 });
 
 test('confirmed failed HeartMuLa jobs refund the linked reservation', () => {
-  assert.match(server, /select\("reservation_id"\)[\s\S]{0,180}eq\("local_task_id",taskId\)/);
-  assert.match(server, /eq\("id",mapping\.reservation_id\)/);
-  assert.match(server, /rpc\("refund_user_credit_reservation"/);
+  assert.ok(server.includes('.select("reservation_id").eq("local_task_id",taskId)'));
+  assert.ok(server.includes('.eq("id",mapping.reservation_id)'));
+  assert.ok(server.includes('rpc("refund_user_credit_reservation"'));
 });
 
 test('legacy job reference lookup remains available as a safe fallback', () => {
-  assert.match(server, /eq\("reference_type","music_job"\)\.eq\("reference_id",taskId\)/);
+  assert.ok(server.includes('.eq("reference_type","music_job").eq("reference_id",taskId)'));
 });
 
-test('provider failure refund remains idempotent and does not expose provider secrets', () => {
-  assert.match(server, /reservation\.status==="refunded"/);
-  assert.match(server, /p_reservation_id:reservation\.id/);
-  assert.match(server, /CREDIT_REFUND_FAILED/);
+test('provider failure refund remains idempotent', () => {
+  assert.ok(server.includes('reservation.status==="refunded"'));
+  assert.ok(server.includes('p_reservation_id:reservation.id'));
+  assert.ok(server.includes('CREDIT_REFUND_FAILED'));
 });
