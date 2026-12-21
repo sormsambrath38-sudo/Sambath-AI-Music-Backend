@@ -1810,8 +1810,10 @@ function detectCommunityMedia(buffer, mimeType) {
 
 app.put(
   "/api/v1/community/posts/:postId/media",
-  express.raw({ type: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"], limit: "21mb" }),
+  // Authenticate before buffering an upload so unauthenticated callers cannot
+  // consume the route's 21 MB request-body allowance.
   requireAuth,
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"], limit: "21mb" }),
   async (req, res) => {
     let uploadedPath = null;
     try {
