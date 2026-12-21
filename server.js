@@ -1348,7 +1348,35 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       }
       const reservationId=reservationResult.reservation_id;
       if(!reservationId) return res.status(503).json({ok:false,code:"CREDIT_RESERVATION_ID_MISSING",error:"Credit reservation could not be confirmed. No music request was sent."});
-      if(!["reserved","settled"].includes(reservationResult.status)){
+      // A settled reservation means the provider already accepted this exact
+      // idempotent request. Return its existing job instead of starting another
+      // provider request or creating a duplicate local song.
+      if (reservationResult.status === "settled" && reservationResult.reused === true) {
+        const { data: existingReservation, error: existingReservationError } = await supabase
+          .from("credit_reservations")
+          .select("reference_id")
+          .eq("id", reservationId)
+          .eq("user_id", req.user.id)
+          .maybeSingle();
+        if (existingReservationError) {
+          console.error("[CREDIT IDEMPOTENCY] Could not resolve existing job:", existingReservationError.message);
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_LOOKUP_FAILED", error:"Your earlier generation request may already have been accepted. Check My Songs before retrying." });
+        }
+        const existingJobId = existingReservation?.reference_id;
+        if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_REFERENCE_MISSING", error:"Your earlier request was charged and accepted, but its job reference needs administrator reconciliation. Do not generate again." });
+        }
+        return res.status(202).json({
+          ok:true,
+          reused:true,
+          job_id:String(existingJobId),
+          provider:"heartmula",
+          status:"accepted",
+          title:title.trim(),
+          metadata_saved:true
+        });
+      }
+      if (reservationResult.status !== "reserved") {
         return res.status(409).json({ok:false,code:"IDEMPOTENCY_KEY_CLOSED",error:"This generation request was already closed. Start a new request to try again."});
       }
       const generationRequestStartedAt = new Date().toISOString();
