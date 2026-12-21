@@ -5,11 +5,12 @@
   "description": "Backend API for Sambath AI Music",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "node --check server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",
     "express": "^5.1.0"
   }
 }
-
