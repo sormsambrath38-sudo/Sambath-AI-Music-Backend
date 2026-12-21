@@ -20,8 +20,8 @@ const reserve = functionBody("reserve_user_credits");
 assert.match(reserve, /pg_advisory_xact_lock/, "Reservation retries must serialize by user and idempotency key.");
 assert.match(reserve, /unique \(user_id, idempotency_key\)/i.test(sql) ? /v_existing/ : /NEVER_MATCH/, "Reservation must return an existing idempotent record.");
 assert.match(reserve, /for update/i, "Wallet reservation must lock the wallet row.");
-assert.match(reserve, /v_wallet\.plan_balance\s*-\\s*v_wallet\.reserved_plan_balance/i, "Available plan credits must exclude existing holds.");
-assert.match(reserve, /v_wallet\.purchased_balance\s*-\\s*v_wallet\.reserved_purchased_balance/i, "Available purchased credits must exclude existing holds.");
+assert.ok(reserve.replace(/\s+/g, " ").includes("v_plan_available := v_wallet.plan_balance - v_wallet.reserved_plan_balance"), "Available plan credits must exclude existing holds.");
+assert.ok(reserve.replace(/\s+/g, " ").includes("v_purchased_available := v_wallet.purchased_balance - v_wallet.reserved_purchased_balance"), "Available purchased credits must exclude existing holds.");
 assert.match(reserve, /least\(v_plan_available,v_cost\)/i, "Plan credits must be reserved before purchased credits.");
 
 const settle = functionBody("settle_user_credit_reservation");
