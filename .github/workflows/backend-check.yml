@@ -6,10 +6,12 @@ on:
       - "main"
       - "build/sambath-ai-music-2026-12-19"
       - "feat/full-player-lyrics-timing-2026-12-20"
+      - "integration/sambath-backend-release-2026-12-21"
   pull_request:
     branches:
       - "main"
       - "build/sambath-ai-music-2026-12-19"
+      - "integration/sambath-backend-release-2026-12-21"
 
 jobs:
   syntax:
@@ -21,5 +23,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Install backend dependencies
+        run: npm install --ignore-scripts
       - name: Check server JavaScript syntax
         run: npm run check
+      - name: Run backend contract tests
+        run: npm test
