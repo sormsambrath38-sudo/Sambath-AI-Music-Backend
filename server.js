@@ -1,5 +1,6 @@
 
 const express = require("express");
+const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
@@ -1082,6 +1083,153 @@ app.get("/api/v1/music/jobs/:id/details", requireAuth, async (req, res) => {
     });
   }
 });
+
+// ==========================================
+// FULL PLAYER LYRIC TIMING API
+// Owner-scoped; service role only access to timing table.
+// ==========================================
+
+function hashSongLyrics(lyrics) {
+  return crypto.createHash("sha256").update(String(lyrics || ""), "utf8").digest("hex");
+}
+
+app.get("/api/v1/music/jobs/:id/lyrics-timing", requireAuth, async (req, res) => {
+  try {
+    const taskId = String(req.params.id || "").trim();
+    if (!taskId) return res.status(400).json({ ok: false, error: "Invalid song ID." });
+
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError) throw jobError;
+    if (!job) return res.status(404).json({ ok: false, error: "Song not found." });
+
+    const { data: metadata, error: metadataError } = await supabase
+      .from("song_metadata")
+      .select("lyrics")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (metadataError) throw metadataError;
+    if (!metadata) return res.json({ ok: true, timings: [], updated_at: null });
+
+    const { data: saved, error: timingError } = await supabase
+      .from("song_lyric_timings")
+      .select("timings, lyrics_hash, updated_at")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (timingError) {
+      if (timingError.code === "42P01" || /does not exist/i.test(timingError.message || "")) {
+        return res.status(503).json({ ok: false, code: "LYRIC_TIMING_MIGRATION_REQUIRED", error: "Lyric synchronization storage is not ready." });
+      }
+      throw timingError;
+    }
+
+    const currentHash = hashSongLyrics(metadata.lyrics);
+    if (!saved || !saved.lyrics_hash || saved.lyrics_hash !== currentHash) {
+      return res.json({ ok: true, timings: [], updated_at: saved?.updated_at || null, stale: Boolean(saved) });
+    }
+
+    return res.json({
+      ok: true,
+      timings: Array.isArray(saved.timings) ? saved.timings : [],
+      updated_at: saved.updated_at || null
+    });
+  } catch (error) {
+    console.error("[LYRIC TIMING GET]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load lyric timing." });
+  }
+});
+
+app.put("/api/v1/music/jobs/:id/lyrics-timing", requireAuth, async (req, res) => {
+  try {
+    const taskId = String(req.params.id || "").trim();
+    const input = req.body?.timings;
+    if (!taskId) return res.status(400).json({ ok: false, error: "Invalid song ID." });
+    if (!Array.isArray(input) || input.length > 2000) {
+      return res.status(400).json({ ok: false, error: "timings must be an array with at most 2000 entries." });
+    }
+
+    const { data: job, error: jobError } = await supabase
+      .from("music_jobs")
+      .select("task_id")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (jobError) throw jobError;
+    if (!job) return res.status(404).json({ ok: false, error: "Song not found." });
+
+    const { data: metadata, error: metadataError } = await supabase
+      .from("song_metadata")
+      .select("lyrics")
+      .eq("task_id", taskId)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    if (metadataError) throw metadataError;
+    const lyricLines = String(metadata?.lyrics || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!lyricLines.length) return res.status(409).json({ ok: false, error: "This song does not have lyrics to synchronize." });
+    if (input.length !== lyricLines.length) {
+      return res.status(400).json({ ok: false, error: "Synchronize every lyric line before saving." });
+    }
+
+    const timings = input.map(item => ({
+      line_index: Number(item?.line_index),
+      start_seconds: Number(item?.start_seconds)
+    })).sort((a, b) => a.line_index - b.line_index);
+
+    for (let index = 0; index < timings.length; index += 1) {
+      const item = timings[index];
+      if (!Number.isInteger(item.line_index) || item.line_index !== index) {
+        return res.status(400).json({ ok: false, error: "Lyric line indexes must be unique and sequential." });
+      }
+      if (!Number.isFinite(item.start_seconds) || item.start_seconds < 0 || item.start_seconds > 7200) {
+        return res.status(400).json({ ok: false, error: "Each lyric timestamp must be between 0 and 7200 seconds." });
+      }
+      if (index > 0 && item.start_seconds < timings[index - 1].start_seconds) {
+        return res.status(400).json({ ok: false, error: "Lyric timestamps must be in playback order." });
+      }
+    }
+
+    const payload = {
+      task_id: taskId,
+      user_id: req.user.id,
+      timings,
+      lyrics_hash: hashSongLyrics(metadata.lyrics),
+      updated_at: new Date().toISOString()
+    };
+
+    const { data: saved, error: saveError } = await supabase
+      .from("song_lyric_timings")
+      .upsert(payload, { onConflict: "task_id,user_id" })
+      .select("timings, updated_at")
+      .single();
+
+    if (saveError) {
+      if (saveError.code === "42P01" || /does not exist/i.test(saveError.message || "")) {
+        return res.status(503).json({ ok: false, code: "LYRIC_TIMING_MIGRATION_REQUIRED", error: "Lyric synchronization storage is not ready." });
+      }
+      throw saveError;
+    }
+
+    return res.json({ ok: true, timings: saved.timings || timings, updated_at: saved.updated_at });
+  } catch (error) {
+    console.error("[LYRIC TIMING PUT]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not save lyric timing." });
+  }
+});
+
+// ==========================================
+// END FULL PLAYER LYRIC TIMING API
+// ==========================================
 
 // ==========================================
 // UPDATE SONG METADATA API
