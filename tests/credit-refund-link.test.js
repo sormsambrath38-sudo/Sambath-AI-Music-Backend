@@ -11,7 +11,7 @@ const migration = fs.readFileSync(
 test('provider task mapping stores the exact reservation UUID', () => {
   assert.ok(server.includes('reservation_id:reservationId'));
   assert.match(migration, /add column if not exists reservation_id uuid/i);
-  assert.match(migration, /references public\\.credit_reservations\\(id\\)/i);
+  assert.ok(migration.includes("references public.credit_reservations(id)"));
 });
 
 test('confirmed failed HeartMuLa jobs refund the linked reservation', () => {
