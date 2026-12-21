@@ -23,3 +23,5 @@ jobs:
           node-version: 20
       - name: Check server JavaScript syntax
         run: npm run check
+      - name: Test Wallet, My Songs, Player and Community API routes
+        run: npm test
