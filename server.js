@@ -375,6 +375,59 @@ app.get("/api/v1/auth/check", requireAuth, (req, res) => {
     }
   });
 });
+app.get("/api/v1/account/membership", requireAuth, async(req,res)=>{
+  try {
+    const {data,error}=await supabase.from("user_subscriptions")
+      .select("id,status,current_period_start,current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at,plan:subscription_plans(code,display_name,billing_interval,amount,currency,generation_credits_per_cycle,download_credits_per_cycle,song_doctor_credits_per_cycle,plan_features)")
+      .eq("user_id",req.user.id)
+      .order("created_at",{ascending:false})
+      .limit(10);
+    if(error) {
+      if(error.code==="42P01" || error.code==="42703" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership records are not available yet. The reviewed membership migration must be applied first."});
+      throw error;
+    }
+    const now=Date.now();
+    const subscriptions=(data||[]).map(item=>{
+      const end=item.current_period_end ? new Date(item.current_period_end).getTime() : null;
+      const expiredByDate=item.status==="active" && Number.isFinite(end) && end<=now;
+      return {
+        id:item.id,
+        status:expiredByDate?"expired":item.status,
+        current_period_start:item.current_period_start,
+        current_period_end:item.current_period_end,
+        cancel_at_period_end:Boolean(item.cancel_at_period_end),
+        canceled_at:item.canceled_at,
+        created_at:item.created_at,
+        plan:item.plan||null
+      };
+    });
+    const current=subscriptions.find(item=>item.status==="active" || item.status==="past_due" || item.status==="pending")||null;
+    return res.json({ok:true,membership:current,history:subscriptions,server_time:new Date(now).toISOString()});
+  } catch(error) {
+    console.error("[ACCOUNT MEMBERSHIP]",error.message);
+    return res.status(500).json({ok:false,error:"Could not load your membership status."});
+  }
+});
+
+app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
+  try {
+    const {data,error}=await supabase.from("subscription_plans")
+      .select("id,code,display_name,billing_interval,amount,currency,generation_credits_per_cycle,download_credits_per_cycle,song_doctor_credits_per_cycle,plan_features")
+      .eq("is_active",true).order("amount",{ascending:true});
+    if(error) {
+      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet."});
+      throw error;
+    }
+    return res.json({ok:true,plans:data||[],note:"Plan prices and allowances are owner-configured; no plans are activated by default."});
+  } catch(error) {
+    console.error("[MEMBERSHIP PLANS]",error.message);
+    return res.status(500).json({ok:false,error:"Could not load membership plans."});
+  }
+});
+
+
 // Admin Dashboard Overview API
 app.get(
   "/api/v1/admin/overview",
