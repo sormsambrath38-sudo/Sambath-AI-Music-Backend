@@ -1,0 +1,20 @@
+"use strict";
+
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+
+const server = fs.readFileSync("server.js", "utf8");
+const generationStart = server.indexOf('app.post("/api/v1/music/generate"');
+const generationEnd = server.indexOf('app.get("/api/v1/music/jobs/:id"', generationStart);
+assert.ok(generationStart >= 0 && generationEnd > generationStart, "Generation route must be present.");
+const route = server.slice(generationStart, generationEnd);
+
+const settledGuard = route.indexOf('reservationResult.status === "settled" && reservationResult.reused === true');
+const providerCall = route.indexOf('heartMuLaFetch("/v1/generate"');
+assert.ok(settledGuard >= 0, "Settled idempotent retries must have a dedicated guard.");
+assert.ok(providerCall > settledGuard, "Settled retries must be handled before any provider generation request.");
+assert.match(route, /\.from\("credit_reservations"\)[\s\S]*?\.select\("reference_id"\)/, "Settled retry must resolve its original job reference.");
+assert.match(route, /reused:true[\s\S]*?job_id:String\(existingJobId\)/, "Settled retry must return the existing job ID.");
+assert.match(route, /reservationResult\.status !== "reserved"/, "Only a live reservation may proceed to provider generation.");
+
+console.log("Generation idempotency regression tests passed: settled retries reuse the original job without another provider call.");
