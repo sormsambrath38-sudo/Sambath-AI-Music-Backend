@@ -86,21 +86,45 @@ async function recordAiGenerationAccepted({
 
 async function refundCreditReservationForMusicJob(taskId) {
   try {
-    const {data:reservation,error:lookupError}=await supabase.from("credit_reservations")
-      .select("id,status").eq("reference_type","music_job").eq("reference_id",taskId).maybeSingle();
-    if(lookupError)throw lookupError;
-    if(!reservation)return {ok:false,code:"CREDIT_RESERVATION_NOT_FOUND"};
-    if(reservation.status==="refunded")return {ok:true,reused:true,status:"refunded"};
-    const {data,error}=await supabase.rpc("refund_user_credit_reservation",{
-      p_reservation_id:reservation.id,
-      p_note:"HeartMuLa confirmed this generation task failed"
+    // The provider-task mapping is the durable source of truth for the
+    // reservation. Do not depend only on the best-effort reference update.
+    const { data: mapping, error: mappingError } = await supabase
+      .from("music_job_provider_tasks")
+      .select("reservation_id")
+      .eq("local_task_id", taskId)
+      .maybeSingle();
+    if (mappingError) throw mappingError;
+
+    let reservation = null;
+    if (mapping?.reservation_id) {
+      const { data, error } = await supabase.from("credit_reservations")
+        .select("id,status").eq("id", mapping.reservation_id).maybeSingle();
+      if (error) throw error;
+      reservation = data;
+    }
+
+    // Backward compatibility for jobs created before reservation_id was added.
+    if (!reservation) {
+      const { data, error } = await supabase.from("credit_reservations")
+        .select("id,status").eq("reference_type", "music_job")
+        .eq("reference_id", taskId).maybeSingle();
+      if (error) throw error;
+      reservation = data;
+    }
+
+    if (!reservation) return { ok: false, code: "CREDIT_RESERVATION_NOT_FOUND" };
+    if (reservation.status === "refunded") return { ok: true, reused: true, status: "refunded" };
+
+    const { data, error } = await supabase.rpc("refund_user_credit_reservation", {
+      p_reservation_id: reservation.id,
+      p_note: "HeartMuLa confirmed this generation task failed"
     });
-    if(error)throw error;
-    if(data?.ok!==true)throw new Error(data?.code||"Credit refund was not confirmed");
+    if (error) throw error;
+    if (data?.ok !== true) throw new Error(data?.code || "Credit refund was not confirmed");
     return data;
-  }catch(error){
-    console.error("[CREDIT REFUND] Could not refund failed music job:",{taskId,message:error.message});
-    return {ok:false,code:"CREDIT_REFUND_FAILED"};
+  } catch (error) {
+    console.error("[CREDIT REFUND] Could not refund failed music job:", { taskId, message: error.message });
+    return { ok: false, code: "CREDIT_REFUND_FAILED" };
   }
 }
 
@@ -847,9 +871,8 @@ app.get("/api/v1/admin/security", requireAuth, requireAdmin, async (req, res) =>
 app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
   const checks = [
     { id:"supabase", label:"Supabase connection configuration", ok:supabaseReady, severity:"critical", detail:supabaseReady?"Server credentials are configured.":"SUPABASE_URL or SUPABASE_SECRET_KEY is missing." },
-    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(HEARTMULA_API_KEY), severity:"high", detail:HEARTMULA_API_KEY?"HeartMuLa API key is configured.":"HEARTMULA_API_KEY is missing." },
-    { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." },
-    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(process.env.HEARTMULA_API_KEY), severity:"medium", detail:process.env.HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity is not verified here.":"HEARTMULA_API_KEY is not configured." }
+    { id:"heartmula", label:"HeartMuLa provider configuration", ok:Boolean(HEARTMULA_API_KEY), severity:"high", detail:HEARTMULA_API_KEY?"HeartMuLa API key is configured; account validity and available credits are checked separately by the HeartMuLa account diagnostic.":"HEARTMULA_API_KEY is missing." },
+    { id:"ai", label:"AI assistant configuration", ok:Boolean(AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL), severity:"medium", detail:AI_CHAT_URL && AI_CHAT_KEY && AI_CHAT_MODEL?"AI assistant credentials and model are configured.":"One or more AI_CHAT settings are missing." }
   ];
   res.json({ ok:true, generated_at:new Date().toISOString(), alert_count:checks.filter(x=>!x.ok).length, checks });
 });
@@ -1372,7 +1395,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         if(settleError)console.error("[CREDIT SETTLE] Accepted provider task could not be settled:",settleError.message);
         return res.status(500).json({ ok:false, code:settleError?"CREDIT_SETTLEMENT_FAILED":"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song. Do not press Generate again; contact support with this Job ID if it does not appear in My Songs." });
       }
-      const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId });
+      const { error: mappingError } = await supabase.from("music_job_provider_tasks").upsert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId, reservation_id:reservationId }, { onConflict:"local_task_id" });
       if (mappingError) {
         console.error("[HEARTMULA JOB MAP] Provider task accepted but provider mapping save failed:", mappingError.message);
         const {error:settleError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
