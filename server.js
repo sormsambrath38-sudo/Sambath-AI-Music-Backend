@@ -86,9 +86,28 @@ async function recordAiGenerationAccepted({
 
 async function refundCreditReservationForMusicJob(taskId) {
   try {
-    const {data:reservation,error:lookupError}=await supabase.from("credit_reservations")
-      .select("id,status").eq("reference_type","music_job").eq("reference_id",taskId).maybeSingle();
-    if(lookupError)throw lookupError;
+    // Prefer the immutable reservation UUID stored with the provider mapping.
+    // The older reference_type/reference_id lookup remains a compatibility fallback.
+    let reservation = null;
+    const {data:mapping,error:mappingError}=await supabase.from("music_job_provider_tasks")
+      .select("reservation_id").eq("local_task_id",taskId).maybeSingle();
+
+    if (!mappingError && mapping?.reservation_id) {
+      const {data:linkedReservation,error:linkedReservationError}=await supabase.from("credit_reservations")
+        .select("id,status").eq("id",mapping.reservation_id).maybeSingle();
+      if (linkedReservationError) throw linkedReservationError;
+      reservation = linkedReservation;
+    } else if (mappingError && !["42703","PGRST204"].includes(mappingError.code)) {
+      throw mappingError;
+    }
+
+    if (!reservation) {
+      const {data:legacyReservation,error:legacyLookupError}=await supabase.from("credit_reservations")
+        .select("id,status").eq("reference_type","music_job").eq("reference_id",taskId).maybeSingle();
+      if (legacyLookupError) throw legacyLookupError;
+      reservation = legacyReservation;
+    }
+
     if(!reservation)return {ok:false,code:"CREDIT_RESERVATION_NOT_FOUND"};
     if(reservation.status==="refunded")return {ok:true,reused:true,status:"refunded"};
     const {data,error}=await supabase.rpc("refund_user_credit_reservation",{
@@ -1372,7 +1391,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         if(settleError)console.error("[CREDIT SETTLE] Accepted provider task could not be settled:",settleError.message);
         return res.status(500).json({ ok:false, code:settleError?"CREDIT_SETTLEMENT_FAILED":"MUSIC_JOB_DATABASE_SAVE_FAILED", job_id:localTaskId, message:"HeartMuLa accepted this song. Do not press Generate again; contact support with this Job ID if it does not appear in My Songs." });
       }
-      const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId });
+      const { error: mappingError } = await supabase.from("music_job_provider_tasks").insert({ local_task_id:localTaskId, provider:"heartmula", provider_task_id:providerTaskId, reservation_id:reservationId });
       if (mappingError) {
         console.error("[HEARTMULA JOB MAP] Provider task accepted but provider mapping save failed:", mappingError.message);
         const {error:settleError}=await supabase.rpc("settle_user_credit_reservation",{p_reservation_id:reservationId});
