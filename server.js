@@ -1845,6 +1845,103 @@ app.put("/api/v1/community/blocks/:userId", requireAuth, async (req, res) => {
   }
 });
 
+
+// SONG ARTWORK API: authenticated owner-only routes; reuses the existing private music-audio bucket.
+function detectSongArtworkFormat(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { extension: "jpg", mimeType: "image/jpeg" };
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])) return { extension: "png", mimeType: "image/png" };
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return { extension: "webp", mimeType: "image/webp" };
+  return null;
+}
+
+app.get("/api/v1/music/jobs/:id/artwork", requireAuth, async (req, res) => {
+  try {
+    const { data: job, error: jobError } = await supabase.from("music_jobs").select("task_id")
+      .eq("task_id", req.params.id).eq("user_id", req.user.id).maybeSingle();
+    if (jobError) throw jobError;
+    if (!job) return res.status(404).json({ ok: false, error: "Song not found." });
+    const { data: artwork, error } = await supabase.from("song_artworks")
+      .select("bucket_name,object_path,mime_type").eq("task_id", job.task_id)
+      .eq("user_id", req.user.id).eq("is_primary", true).maybeSingle();
+    if (error) throw error;
+    if (!artwork) return res.status(404).json({ ok: false, error: "No cover artwork has been uploaded for this song." });
+    const { data: signed, error: signedError } = await supabase.storage.from(artwork.bucket_name)
+      .createSignedUrl(artwork.object_path, 3600);
+    if (signedError || !signed?.signedUrl) throw signedError || new Error("Could not create artwork URL.");
+    return res.json({ ok: true, artwork_url: signed.signedUrl, mime_type: artwork.mime_type });
+  } catch (error) {
+    console.error("[SONG ARTWORK GET]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load this song's cover artwork." });
+  }
+});
+
+app.put("/api/v1/music/jobs/:id/artwork",
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }),
+  requireAuth,
+  async (req, res) => {
+    let uploadedPath = null;
+    try {
+      const { data: job, error: jobError } = await supabase.from("music_jobs").select("task_id")
+        .eq("task_id", req.params.id).eq("user_id", req.user.id).maybeSingle();
+      if (jobError) throw jobError;
+      if (!job) return res.status(404).json({ ok: false, error: "Song not found." });
+      const bytes = req.body;
+      if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > 5 * 1024 * 1024) {
+        return res.status(400).json({ ok: false, error: "Choose an image up to 5 MB." });
+      }
+      const format = detectSongArtworkFormat(bytes);
+      const declaredMime = String(req.get("content-type") || "").split(";")[0].toLowerCase();
+      if (!format || format.mimeType !== declaredMime) {
+        return res.status(415).json({ ok: false, error: "Use a valid JPG, PNG, or WEBP image." });
+      }
+      const { data: existing, error: existingError } = await supabase.from("song_artworks")
+        .select("id,bucket_name,object_path").eq("task_id", job.task_id)
+        .eq("user_id", req.user.id).eq("is_primary", true).maybeSingle();
+      if (existingError) throw existingError;
+      const safeTaskId = Buffer.from(job.task_id, "utf8").toString("hex").slice(0, 100);
+      uploadedPath = \`\${req.user.id}/artwork/\${safeTaskId}-\${Date.now()}.\${format.extension}\`;
+      const bucketName = "music-audio";
+      const { error: uploadError } = await supabase.storage.from(bucketName).upload(uploadedPath, bytes, {
+        contentType: format.mimeType, cacheControl: "3600", upsert: false
+      });
+      if (uploadError) throw uploadError;
+      let saved;
+      if (existing) {
+        const result = await supabase.from("song_artworks").update({
+          bucket_name: bucketName, object_path: uploadedPath, mime_type: format.mimeType,
+          file_size: bytes.length, is_primary: true
+        }).eq("id", existing.id).eq("user_id", req.user.id)
+          .select("bucket_name,object_path,mime_type").single();
+        if (result.error) throw result.error;
+        saved = result.data;
+      } else {
+        const result = await supabase.from("song_artworks").insert({
+          task_id: job.task_id, user_id: req.user.id, bucket_name: bucketName,
+          object_path: uploadedPath, mime_type: format.mimeType, file_size: bytes.length, is_primary: true
+        }).select("bucket_name,object_path,mime_type").single();
+        if (result.error) throw result.error;
+        saved = result.data;
+      }
+      if (existing?.bucket_name && existing?.object_path && existing.object_path !== uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from(existing.bucket_name).remove([existing.object_path]);
+        if (cleanupError) console.warn("[SONG ARTWORK] Old artwork cleanup failed:", cleanupError.message);
+      }
+      const { data: signed, error: signedError } = await supabase.storage.from(saved.bucket_name)
+        .createSignedUrl(saved.object_path, 3600);
+      if (signedError || !signed?.signedUrl) throw signedError || new Error("Could not create artwork URL.");
+      return res.json({ ok: true, artwork_url: signed.signedUrl, mime_type: saved.mime_type });
+    } catch (error) {
+      if (uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from("music-audio").remove([uploadedPath]);
+        if (cleanupError) console.warn("[SONG ARTWORK] Failed upload cleanup:", cleanupError.message);
+      }
+      console.error("[SONG ARTWORK PUT]", error.message);
+      return res.status(500).json({ ok: false, error: "Could not save this song's cover artwork." });
+    }
+  }
+);
+
 app.listen(PORT, () => {
   console.log(
     `Sambath AI Music Backend 3.0.0 running on port ${PORT}`
