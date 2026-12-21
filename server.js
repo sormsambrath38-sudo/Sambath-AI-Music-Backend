@@ -1381,13 +1381,30 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         if (!existingJobId || !String(existingJobId).startsWith("hm_")) {
           return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_REFERENCE_MISSING", error:"Your earlier request was charged and accepted, but its job reference needs administrator reconciliation. Do not generate again." });
         }
+
+        // Verify the owner-scoped local song row before reporting a successful
+        // reuse. Provider acceptance alone does not prove metadata was saved.
+        const { data: existingJob, error: existingJobError } = await supabase
+          .from("music_jobs")
+          .select("task_id,title,status")
+          .eq("task_id", String(existingJobId))
+          .eq("user_id", req.user.id)
+          .maybeSingle();
+        if (existingJobError) {
+          console.error("[CREDIT IDEMPOTENCY] Could not verify saved job:", existingJobError.message);
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_VERIFY_FAILED", error:"Your earlier request may already have been accepted. Check My Songs or contact support; do not generate again." });
+        }
+        if (!existingJob) {
+          return res.status(503).json({ ok:false, code:"IDEMPOTENCY_JOB_NOT_SAVED", job_id:String(existingJobId), error:"HeartMuLa accepted your earlier request, but its song record is missing and needs administrator reconciliation. Do not generate again." });
+        }
+
         return res.status(202).json({
           ok:true,
           reused:true,
-          job_id:String(existingJobId),
+          job_id:existingJob.task_id,
           provider:"heartmula",
-          status:"accepted",
-          title:title.trim(),
+          status:existingJob.status || "accepted",
+          title:existingJob.title || title.trim(),
           metadata_saved:true
         });
       }
