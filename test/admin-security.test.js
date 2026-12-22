@@ -56,3 +56,11 @@ test("flags missing critical and operational services without revealing secrets"
   assert.equal(checks.find((x) => x.label === "HeartMuLa API provider").severity, "warning");
   assert.equal(checks.every((x) => !("api_key" in x) && !("url" in x)), true);
 });
+
+test("reports HeartMuLa readiness without exposing its API key", () => {
+  const missing = buildAdminSystemChecks({ supabaseConfigured: true });
+  assert.equal(missing.find((x) => x.label === "HeartMuLa API configuration").severity, "warning");
+  const ready = buildAdminSystemChecks({ supabaseConfigured: true, heartmulaConfigured: true });
+  assert.equal(ready.find((x) => x.label === "HeartMuLa API configuration").ok, true);
+  assert.equal(ready.every((x) => !("api_key" in x) && !("url" in x)), true);
+});
