@@ -846,6 +846,8 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       throw new Error("ACE-Step did not return a task ID");
     }
 
+    const providerAcceptedAt = new Date();
+
     // ==========================================
     // CREATE MUSIC JOB + METADATA + ORIGINAL V1
     // SINGLE DATABASE TRANSACTION
@@ -899,7 +901,6 @@ if (typeof music_style !== "string" || !music_style.trim()) {
     }
 
     try {
-      const acceptedAt = new Date();
       const telemetry = buildAcceptedTelemetry({
         taskId: task.task_id,
         userId: req.user.id,
@@ -909,7 +910,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         inferenceSteps: payload.inference_steps,
         thinking: payload.thinking,
         requestStartedAt,
-        providerAcceptedAt: acceptedAt
+        providerAcceptedAt
       });
       const { error: telemetryError } = await supabase
         .from("ai_generation_usage_events")
