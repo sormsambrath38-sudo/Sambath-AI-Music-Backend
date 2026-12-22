@@ -842,6 +842,26 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       return res.status(202).json({ ok: true, job_id: localTaskId, status: existingJob?.status || "queued", reused: true });
     }
 
+    // A settled reservation must never trigger another paid provider submission.
+    // If its durable job mapping is missing, stop for reconciliation instead of generating twice.
+    if (reservation.status === "settled") {
+      const { data: settledJob, error: settledJobError } = await supabase.from("music_jobs")
+        .select("task_id,status").eq("task_id", localTaskId).eq("user_id", req.user.id).maybeSingle();
+      if (settledJobError) {
+        console.error("[GENERATION SETTLED RETRY LOOKUP]", settledJobError.message);
+        return res.status(503).json({ ok: false, code: "IDEMPOTENCY_JOB_NOT_SAVED", error: "This request was already charged. Do not generate again; contact support for recovery." });
+      }
+      return res.status(503).json({
+        ok: false,
+        code: "IDEMPOTENCY_JOB_NOT_SAVED",
+        job_id: settledJob?.task_id || localTaskId,
+        error: "This request was already charged but its provider mapping is missing. No second provider request was sent; contact support for recovery."
+      });
+    }
+    if (reservation.status !== "reserved") {
+      return res.status(409).json({ ok: false, code: "IDEMPOTENCY_KEY_CLOSED", error: "This generation reservation is not open for a new provider request." });
+    }
+
     const vocalDirection = { male: "solo male lead vocal", female: "solo female lead vocal", duet: "male and female duet vocals" }[vocal];
     const languageLabels = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", pt: "Portuguese", id: "Indonesian", hi: "Hindi", ar: "Arabic", de: "German", it: "Italian", auto: "same language as the supplied lyrics" };
     const style = buildHeartMuLaStyle({ musicStyle, songDescription, mood, vocalDirection, languageLabel: languageLabels[vocalLanguage] || languageLabels.auto, tempo });
