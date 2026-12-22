@@ -3,6 +3,8 @@ const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
+const { createHeartMuLaClient, buildHeartMuLaStyle } = require("./lib/heartmula-client");
+const { validateIdempotencyKey, fingerprintGenerationRequest, createLocalTaskId, mapReservationError } = require("./lib/generation-request");
 
 const app = express();
 
@@ -30,6 +32,10 @@ app.use(express.json({ limit: "2mb" }));
 const PORT = process.env.PORT || 3000;
 const ACE_URL = (process.env.ACE_STEP_API_URL || "").replace(/\/+$/, "");
 const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
+const HEARTMULA_API_URL = (process.env.HEARTMULA_API_URL || "https://api.heartmula.com").replace(/\\/+$/, "");
+const HEARTMULA_API_KEY = process.env.HEARTMULA_API_KEY || "";
+const heartmulaClient = createHeartMuLaClient({ baseUrl: HEARTMULA_API_URL, apiKey: HEARTMULA_API_KEY });
+const heartmulaReady = Boolean(HEARTMULA_API_KEY);
 const AI_ASSISTANT_API_URL = (process.env.AI_ASSISTANT_API_URL || "").trim();
 const AI_ASSISTANT_API_KEY = process.env.AI_ASSISTANT_API_KEY || "";
 const AI_ASSISTANT_MODEL = (process.env.AI_ASSISTANT_MODEL || "").trim();
@@ -294,6 +300,63 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   return asset;
 }
 
+async function saveHeartMuLaAudioToStorage(localTaskId, userId, providerTaskId) {
+  if (!supabaseReady || !supabase) throw new Error("Supabase is not configured");
+  const bucketName = "music-audio";
+  const { data: existingAsset, error: existingError } = await supabase.from("music_assets").select("*").eq("task_id", localTaskId).maybeSingle();
+  if (existingError) throw new Error(existingError.message);
+  if (existingAsset) {
+    if (existingAsset.user_id !== userId) throw new Error("Audio ownership mismatch");
+    return existingAsset;
+  }
+  const downloaded = await heartmulaClient.downloadAudio(providerTaskId);
+  const audioBuffer = Buffer.from(downloaded.buffer);
+  const maxSize = 50 * 1024 * 1024;
+  if (!audioBuffer.length || audioBuffer.length > maxSize) throw new Error("Invalid HeartMuLa audio file size");
+  const hasId3 = audioBuffer.length >= 3 && audioBuffer.toString("ascii", 0, 3) === "ID3";
+  const hasMp3Frame = audioBuffer.length >= 4 && audioBuffer[0] === 0xFF && (audioBuffer[1] & 0xE0) === 0xE0 && ((audioBuffer[1] >> 1) & 0x03) !== 0 && ((audioBuffer[2] >> 4) & 0x0F) !== 0x0F && ((audioBuffer[2] >> 2) & 0x03) !== 0x03;
+  if (!hasId3 && !hasMp3Frame) throw new Error("HeartMuLa returned an unrecognized MP3 file");
+  if (downloaded.contentType && downloaded.contentType !== "audio/mpeg" && downloaded.contentType !== "application/octet-stream") throw new Error("HeartMuLa returned an unsupported audio content type");
+  const safeTaskId = Buffer.from(localTaskId, "utf8").toString("hex");
+  const objectPath = userId + "/" + safeTaskId + ".mp3";
+  const { error: uploadError } = await supabase.storage.from(bucketName).upload(objectPath, audioBuffer, { contentType: "audio/mpeg", upsert: true });
+  if (uploadError) throw new Error("Storage upload failed: " + uploadError.message);
+  const { data: asset, error: insertError } = await supabase.from("music_assets").insert({ task_id: localTaskId, user_id: userId, bucket_name: bucketName, object_path: objectPath, mime_type: "audio/mpeg", file_size: audioBuffer.length }).select("*").single();
+  if (insertError) {
+    const { data: existingAfterInsert } = await supabase.from("music_assets").select("*").eq("task_id", localTaskId).maybeSingle();
+    if (existingAfterInsert && existingAfterInsert.user_id === userId) return existingAfterInsert;
+    throw new Error("Could not save HeartMuLa audio metadata: " + insertError.message);
+  }
+  return asset;
+}
+
+async function finalizeProviderCreditReservation(reservationId, outcome) {
+  if (!reservationId) return { ok: false, code: "RESERVATION_ID_MISSING" };
+  const { data: reservation, error: readError } = await supabase.from("credit_reservations").select("id,status").eq("id", reservationId).maybeSingle();
+  if (readError) throw readError;
+  if (!reservation) throw new Error("Credit reservation not found");
+  if (outcome === "completed" || outcome === "accepted") {
+    if (reservation.status === "settled") return { ok: true, reused: true, status: "settled" };
+    if (reservation.status !== "reserved") return { ok: false, code: "RESERVATION_NOT_SETTLEABLE", status: reservation.status };
+    const { data, error } = await supabase.rpc("settle_user_credit_reservation", { p_reservation_id: reservationId });
+    if (error) throw error;
+    return data;
+  }
+  if (outcome === "failed") {
+    if (reservation.status === "refunded" || reservation.status === "released") return { ok: true, reused: true, status: reservation.status };
+    if (reservation.status === "reserved") {
+      const { data, error } = await supabase.rpc("release_user_credit_reservation", { p_reservation_id: reservationId });
+      if (error) throw error;
+      return data;
+    }
+    if (reservation.status === "settled") {
+      const { data, error } = await supabase.rpc("refund_user_credit_reservation", { p_reservation_id: reservationId, p_note: "HeartMuLa confirmed generation failure" });
+      if (error) throw error;
+      return data;
+    }
+  }
+  return { ok: false, code: "UNSUPPORTED_RESERVATION_OUTCOME" };
+}
 async function finalizeGenerationTelemetry(taskId, status) {
   if (!["completed", "failed"].includes(status) || !supabaseReady || !supabase) return;
   try {
@@ -421,6 +484,7 @@ app.get("/health", (req, res) => {
     service: "Sambath AI Music Backend",
     version: "3.0.0",
     ace_step_configured: Boolean(ACE_URL),
+    heartmula_configured: heartmulaReady,
     supabase_configured: supabaseReady
   });
 });
@@ -2570,6 +2634,7 @@ app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
     const checks = buildAdminSystemChecks({
       supabaseConfigured: supabaseReady,
       musicProviderConfigured: Boolean(ACE_URL),
+      heartmulaConfigured: heartmulaReady,
       userAiConfigured: Boolean(AI_ASSISTANT_API_URL && AI_ASSISTANT_API_KEY && AI_ASSISTANT_MODEL),
       adminAiConfigured: Boolean(ADMIN_AI_ASSISTANT_API_URL && ADMIN_AI_ASSISTANT_API_KEY && ADMIN_AI_ASSISTANT_MODEL),
       auditTableReady
