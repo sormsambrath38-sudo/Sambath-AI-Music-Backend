@@ -297,10 +297,14 @@ async function finalizeGenerationTelemetry(taskId, status) {
       requestStartedAt: existing.request_started_at,
       completedAt: new Date()
     });
+    // Finalize once only. Conditional filters make repeated/concurrent status
+    // polling idempotent and prevent later polls from rewriting completed_at.
     const { error: updateError } = await supabase
       .from("ai_generation_usage_events")
       .update(patch)
-      .eq("task_id", taskId);
+      .eq("task_id", taskId)
+      .in("status", ["accepted", "processing"])
+      .is("completed_at", null);
     if (updateError) throw updateError;
   } catch (error) {
     console.error("[GENERATION TELEMETRY TERMINAL]", error.message);
