@@ -32,12 +32,12 @@ begin
      or p_title is null or length(trim(p_title)) not between 1 and 120
      or p_lyrics is null or length(p_lyrics) not between 1 and 12000
      or p_song_description is null or length(p_song_description) > 2000
-     or p_vocal not in ('male','female','duet')
+     or p_vocal is null or p_vocal not in ('male','female','duet')
      or p_mood is null or length(trim(p_mood)) = 0
      or p_music_style is null or length(trim(p_music_style)) = 0
      or p_tempo is null or p_tempo not between 40 and 240
      or p_instrumental is distinct from false
-     or p_provider not in ('heartmula','ace_step')
+     or p_provider is null or p_provider not in ('heartmula','ace_step')
      or p_provider_task_id is null or length(trim(p_provider_task_id)) = 0
      or p_reservation_id is null
      or p_idempotency_key is null or length(p_idempotency_key) not between 1 and 128
