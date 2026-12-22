@@ -2269,7 +2269,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, async (req, res) => {
   try {
     const month = typeof req.query.month === "string" ? req.query.month : "";
-    if (month && !/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
       return res.status(400).json({ ok: false, error: "month must use YYYY-MM format" });
     }
     const now = new Date();
@@ -2301,11 +2301,12 @@ app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, asy
     const providerGroups = new Map();
     for (const row of rows) {
       const key = [row.provider || "unknown", row.model || "unknown"].join(" / ");
-      const group = providerGroups.get(key) || { provider: row.provider || "unknown", model: row.model || "unknown", jobs: 0, completed: 0, failed: 0, processing: 0, known_cost_jobs: 0, known_cost_usd: 0 };
+      const group = providerGroups.get(key) || { provider: row.provider || "unknown", model: row.model || "unknown", jobs: 0, completed: 0, failed: 0, processing: 0, unknown_status: 0, known_cost_jobs: 0, known_cost_usd: 0 };
       group.jobs += 1;
       if (row.status === "completed") group.completed += 1;
       else if (row.status === "failed") group.failed += 1;
-      else group.processing += 1;
+      else if (["accepted", "processing"].includes(row.status)) group.processing += 1;
+      else group.unknown_status += 1;
       if (row.actual_allocated_cost_usd !== null && row.actual_allocated_cost_usd !== undefined) {
         group.known_cost_jobs += 1;
         group.known_cost_usd += Number(row.actual_allocated_cost_usd);
