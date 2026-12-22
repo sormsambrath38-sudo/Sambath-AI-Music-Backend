@@ -1976,8 +1976,19 @@ function assistantRateLimitAllows(userId) {
   const now = Date.now();
   const windowMs = 60000;
   const limit = 10;
-  const current = assistantRequestWindows.get(userId);
+  const maxTrackedUsers = 10000;
+  let current = assistantRequestWindows.get(userId);
+
+  // Bound memory use when many distinct accounts call the endpoint.
+  if (!current && assistantRequestWindows.size >= maxTrackedUsers) {
+    for (const [trackedUserId, window] of assistantRequestWindows) {
+      if (now - window.startedAt >= windowMs) assistantRequestWindows.delete(trackedUserId);
+      if (assistantRequestWindows.size < maxTrackedUsers) break;
+    }
+  }
+
   if (!current || now - current.startedAt >= windowMs) {
+    if (!current && assistantRequestWindows.size >= maxTrackedUsers) return false;
     assistantRequestWindows.set(userId, { startedAt: now, count: 1 });
     return true;
   }
@@ -1988,9 +1999,9 @@ function assistantRateLimitAllows(userId) {
 
 function extractAssistantAnswer(payload) {
   const content = payload?.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content.trim();
+  if (typeof content === "string") return content.trim().slice(0, 20000);
   if (Array.isArray(content)) {
-    return content.map(part => typeof part?.text === "string" ? part.text : "").join("\n").trim();
+    return content.map(part => typeof part?.text === "string" ? part.text : "").join("\n").trim().slice(0, 20000);
   }
   return "";
 }
@@ -2009,6 +2020,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     providerUrl = new URL(AI_ASSISTANT_API_URL);
     const localHttp = providerUrl.protocol === "http:" && ["localhost", "127.0.0.1"].includes(providerUrl.hostname);
     if (providerUrl.protocol !== "https:" && !localHttp) throw new Error("HTTPS is required.");
+    if (providerUrl.username || providerUrl.password || providerUrl.hash) throw new Error("Credentials and fragments are not allowed in the provider URL.");
   } catch (_) {
     return res.status(503).json({ ok: false, code: "AI_ASSISTANT_CONFIG_INVALID", error: "AI assistant configuration is invalid." });
   }
