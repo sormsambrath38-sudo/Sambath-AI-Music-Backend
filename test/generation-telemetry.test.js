@@ -30,8 +30,10 @@ test("builds terminal telemetry using backend elapsed time only", () => {
   });
   assert.equal(row.status, "completed");
   assert.equal(row.total_elapsed_seconds, 150);
-  assert.equal(row.provider_runtime_seconds, null);
-  assert.equal(row.actual_allocated_cost_usd, null);
+  assert.equal(Object.hasOwn(row, "provider_runtime_seconds"), false);
+  assert.equal(Object.hasOwn(row, "actual_allocated_cost_usd"), false);
+  assert.equal(Object.hasOwn(row, "cost_source"), false);
+  assert.equal(Object.hasOwn(row, "cost_note"), false);
 });
 
 test("accepts provider runtime and invoice cost only when explicitly supplied", () => {
@@ -47,6 +49,16 @@ test("accepts provider runtime and invoice cost only when explicitly supplied", 
   assert.equal(row.provider_runtime_seconds, 12.5);
   assert.equal(row.actual_allocated_cost_usd, 0.035);
   assert.equal(row.cost_source, "provider_invoice");
+});
+
+test("routine polling omits cost fields so reconciled values are preserved", () => {
+  const row = buildTerminalTelemetry({
+    status: "completed",
+    requestStartedAt: "2026-12-22T02:00:00.000Z",
+    completedAt: "2026-12-22T02:02:30.000Z"
+  });
+  assert.equal(Object.hasOwn(row, "actual_allocated_cost_usd"), false);
+  assert.equal(Object.hasOwn(row, "cost_source"), false);
 });
 
 test("rejects invalid task data and timestamps", () => {
