@@ -911,6 +911,12 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
+    const { data: providerTask, error: providerTaskError } = await supabase.from("music_job_provider_tasks")
+      .select("provider,provider_task_id,reservation_id").eq("local_task_id", savedJob.task_id).maybeSingle();
+    if (providerTaskError) {
+      console.error("[MUSIC PROVIDER TASK LOOKUP]", providerTaskError.message);
+      return res.status(503).json({ ok: false, error: "Could not verify music provider task." });
+    }
     // 2. Check whether audio is already saved
     const { data: existingAsset, error: assetError } = await supabase
       .from("music_assets")
@@ -941,6 +947,10 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         .eq("task_id", savedJob.task_id)
         .eq("user_id", userId);
       await finalizeGenerationTelemetry(savedJob.task_id, "completed");
+      if (providerTask?.provider === "heartmula" && providerTask.reservation_id) {
+        try { await finalizeProviderCreditReservation(providerTask.reservation_id, "completed"); }
+        catch (settlementError) { console.error("[GENERATION CREDIT SETTLEMENT]", settlementError.message); }
+      }
 
       return res.json({
         ok: true,
@@ -953,6 +963,44 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
+    if (providerTask?.provider === "heartmula") {
+      const remoteTask = await heartmulaClient.getTask(providerTask.provider_task_id);
+      const remoteStatus = String(remoteTask?.status || "").toLowerCase();
+      let status = "processing";
+      let audioSaved = false;
+
+      if (remoteStatus === "succeeded") {
+        try {
+          await saveHeartMuLaAudioToStorage(savedJob.task_id, userId, providerTask.provider_task_id);
+          status = "completed";
+          audioSaved = true;
+        } catch (audioError) {
+          console.error("[HEARTMULA AUDIO SAVE]", audioError.message);
+          status = "processing";
+        }
+      } else if (remoteStatus === "failed") {
+        status = "failed";
+      } else if (!["pending", "running", "streaming"].includes(remoteStatus)) {
+        return res.status(502).json({ ok: false, error: "HeartMuLa returned an unsupported task status." });
+      }
+
+      if (status === "failed") {
+        try { await finalizeProviderCreditReservation(providerTask.reservation_id, "failed"); }
+        catch (refundError) { console.error("[GENERATION CREDIT REFUND]", refundError.message); }
+      } else {
+        try {
+          const settlement = await finalizeProviderCreditReservation(providerTask.reservation_id, "accepted");
+          if (!settlement?.ok) console.error("[GENERATION CREDIT SETTLEMENT]", settlement?.code || "Settlement not confirmed");
+        } catch (settlementError) { console.error("[GENERATION CREDIT SETTLEMENT]", settlementError.message); }
+      }
+
+      await supabase.from("music_jobs").update({ status }).eq("task_id", savedJob.task_id).eq("user_id", userId);
+      if (status === "completed" || status === "failed") await finalizeGenerationTelemetry(savedJob.task_id, status);
+      return res.json({
+        ok: true, job_id: savedJob.task_id, title: savedJob.title, status,
+        audio_url: audioSaved ? "/api/v1/music/jobs/" + encodeURIComponent(savedJob.task_id) + "/audio" : null
+      });
+    }
     // 4. No saved audio: check ACE-Step
     console.log("[MP3 DIAG] No saved audio. Checking ACE-Step.");
 
