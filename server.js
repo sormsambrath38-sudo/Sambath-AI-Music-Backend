@@ -2093,11 +2093,11 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
               "let emotion progress naturally from restrained verses through a rising pre-chorus to a memorable chorus; " +
               "use a concise original hook that expresses the central feeling; vary the second verse by adding new information; " +
               "use a bridge to reveal a new thought or emotional turn; and make the final chorus feel earned through changed phrasing or intensity. " +
-              "For Song Description, align mood, vocal delivery, melody, instrumentation, tempo and arrangement with the story emotional arc. " +
+              "For Song Description, align mood, vocal delivery, melody, instrumentation, tempo and arrangement with the story's emotional arc. " +
               "For Khmer lyrics, check natural word order, pronunciation, syllable flow, breath points, rhyme where natural, and whether each line can be sung comfortably. " +
               "Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording from any reference song. " +
-              "Create new imagery and wording from the user story; if the brief is too thin, ask a focused question instead of inventing personal facts. " +
-              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user voice.\n\nTask: " + instruction
+              "Create new imagery and wording from the user's own story; if the brief is too thin, ask a focused question instead of inventing personal facts. " +
+              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user's voice.\n\nTask: " + instruction
           },
           { role: "user", content: userBrief }
         ]
