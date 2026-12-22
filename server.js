@@ -39,6 +39,7 @@ const ADMIN_AI_ASSISTANT_MODEL = (process.env.ADMIN_AI_ASSISTANT_MODEL || "").tr
 const ADMIN_AI_ASSISTANT_TIMEOUT_MS = Math.min(90000, Math.max(15000, Number(process.env.ADMIN_AI_ASSISTANT_TIMEOUT_MS) || 45000));
 const adminAssistantRequestWindows = new Map();
 const { resolveFinancePeriod, summarizeFinanceEntries, buildFinanceInsightMessages } = require("./lib/admin-finance-assistant");
+const { summarizeAdminSecurityEvents, buildAdminSecurityWarnings, buildAdminSystemChecks } = require("./lib/admin-security");
 const assistantRequestWindows = new Map();
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -354,15 +355,36 @@ async function requireAuth(req, res, next) {
   }
 }
 
+// Record minimal Admin audit events server-side. The table is service-role-only (RLS enabled, no client policies).
+function recordAdminSecurityEvent(req, eventType, outcome) {
+  if (!supabaseReady || !supabase || !req.user?.id) return;
+  const event = {
+    actor_id: req.user.id,
+    actor_email: req.user.email || null,
+    event_type: eventType,
+    route: String(req.method || "GET") + " " + String(req.path || "").slice(0, 240),
+    ip_address: typeof req.ip === "string" ? req.ip.slice(0, 100) : null,
+    user_agent: typeof req.headers?.["user-agent"] === "string" ? req.headers["user-agent"].slice(0, 300) : null,
+    details: { outcome, role: String(req.user.role || "").slice(0, 40) }
+  };
+  void supabase.from("admin_security_events").insert(event).then(({ error }) => {
+    if (error) console.warn("[ADMIN AUDIT] Could not write security event:", error.message);
+  }).catch((error) => {
+    console.warn("[ADMIN AUDIT] Event write failed:", error?.message || "unknown error");
+  });
+}
+
 // Admin authorization middleware
 function requireAdmin(req, res, next) {
   if (String(req.user?.role || "").toLowerCase() !== "admin") {
+    recordAdminSecurityEvent(req, "admin_access_denied", "denied");
     return res.status(403).json({
       ok: false,
       error: "Admin access required"
     });
   }
 
+  recordAdminSecurityEvent(req, "admin_access_granted", "granted");
   next();
 }
 app.get("/health", (req, res) => {
@@ -2375,6 +2397,59 @@ app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req
     });
   } finally {
     clearTimeout(timeout);
+  }
+});
+
+// ==========================================
+// ADMIN SECURITY AUDIT + SYSTEM ALERTS
+// The audit table remains inaccessible to browser clients; these routes use the server's service role.
+// ==========================================
+app.get("/api/v1/admin/security", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("admin_security_events")
+      .select("id,actor_id,actor_email,event_type,route,ip_address,created_at")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok: false, code: "ADMIN_AUDIT_NOT_READY", error: "Admin audit logging is not available yet." });
+      }
+      throw error;
+    }
+    const events = Array.isArray(data) ? data : [];
+    const summary = summarizeAdminSecurityEvents(events);
+    return res.json({
+      ok: true,
+      summary,
+      warnings: buildAdminSecurityWarnings(events),
+      events
+    });
+  } catch (error) {
+    console.error("[ADMIN SECURITY]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load Admin security events." });
+  }
+});
+
+app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    let auditTableReady = false;
+    const { error: auditError } = await supabase.from("admin_security_events").select("id").limit(1);
+    if (!auditError) auditTableReady = true;
+    const checks = buildAdminSystemChecks({
+      supabaseConfigured: supabaseReady,
+      musicProviderConfigured: Boolean(ACE_URL),
+      userAiConfigured: Boolean(AI_ASSISTANT_API_URL && AI_ASSISTANT_API_KEY && AI_ASSISTANT_MODEL),
+      adminAiConfigured: Boolean(ADMIN_AI_ASSISTANT_API_URL && ADMIN_AI_ASSISTANT_API_KEY && ADMIN_AI_ASSISTANT_MODEL),
+      auditTableReady
+    });
+    return res.json({
+      ok: true,
+      checks,
+      alert_count: checks.filter((check) => !check.ok && check.severity !== "info").length
+    });
+  } catch (error) {
+    console.error("[ADMIN ALERTS]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load system configuration alerts." });
   }
 });
 
