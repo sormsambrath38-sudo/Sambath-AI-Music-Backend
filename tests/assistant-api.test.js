@@ -53,3 +53,13 @@ test("AI assistant bounds in-memory rate-limit tracking and response text size",
 test("AI assistant rejects credentials and fragments embedded in provider URL", () => {
   assert.ok(server.includes("providerUrl.username || providerUrl.password || providerUrl.hash"));
 });
+
+test("AI assistant uses benchmark-derived songwriting craft without copying reference lyrics", () => {
+  assert.ok(server.includes("build a vivid scene with concrete setting and sensory details"));
+  assert.ok(server.includes("emotional conflict"));
+  assert.ok(server.includes("memorable chorus"));
+  assert.ok(server.includes("syllable flow, breath points"));
+  assert.ok(server.includes("Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording"));
+  assert.ok(server.includes("Create new imagery and wording from the user's own story"));
+  assert.ok(server.includes("align mood, vocal delivery, melody, instrumentation, tempo and arrangement"));
+});
