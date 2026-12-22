@@ -34,3 +34,15 @@ The endpoint is **disabled by default**. It does not call a provider or create u
 If any required setting is missing, the endpoint returns a clear `503` status without making an external request. The endpoint requires a valid signed-in user, validates supported actions, applies a per-user in-memory request limit, and never returns provider credentials or raw provider errors.
 
 No paid provider or model is selected by this change. The owner must choose and configure a provider, and review its pricing and data-handling terms, before enabling the assistant.
+
+
+## Admin Finance and private Admin AI Finance Assistant
+
+- `GET /api/v1/admin/finance?period=30d` — owner/admin-only recorded finance report.
+- `POST /api/v1/admin/finance` — owner/admin-only manual USD revenue/expense entry.
+- `POST /api/v1/admin/finance/insights` — owner/admin-only AI analysis of aggregate recorded finance figures.
+- Supported periods: `today`, `month`, `7d`, `30d`, `90d`, `all`.
+- Admin AI uses separate optional `ADMIN_AI_ASSISTANT_API_URL`, `ADMIN_AI_ASSISTANT_API_KEY`, and `ADMIN_AI_ASSISTANT_MODEL` settings. It remains disabled until all are configured.
+- Admin AI uses a separate three-requests-per-five-minutes per-admin in-memory rate limit and sends aggregate figures only, not individual finance descriptions or user song content.
+- The analysis is explicitly limited to manually recorded finance entries; it must not be treated as provider invoice reconciliation or complete generation-cost accounting.
+- No customer Credit price, membership price, wallet balance, provider, database schema, or production secret is changed by these endpoints.
