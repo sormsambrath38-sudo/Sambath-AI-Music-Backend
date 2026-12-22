@@ -1882,7 +1882,8 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
         if (signedError) console.warn("[COMMUNITY MEDIA URL]", signedError.message);
         else mediaUrl = signed?.signedUrl || null;
       }
-      return { ...post, media_url: mediaUrl, is_liked: liked.has(post.id) };
+      const { media_bucket, media_path, ...publicPost } = post;
+      return { ...publicPost, media_url: mediaUrl, is_liked: liked.has(post.id) };
     }));
     return res.json({ ok: true, posts: hydratedPosts });
   } catch (error) {
