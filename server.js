@@ -659,7 +659,7 @@ app.patch(
 app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, async (req, res) => {
   try {
     const month = typeof req.query.month === "string" ? req.query.month : "";
-    if (month && !/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
       return res.status(400).json({ ok: false, error: "month must use YYYY-MM format" });
     }
     const start = month ? new Date(`${month}-01T00:00:00.000Z`) : new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
@@ -690,6 +690,8 @@ app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, asy
       summary: {
         jobs: count || 0,
         returned_jobs: rows.length,
+        summary_scope: (count || 0) > rows.length ? "first_5000_newest_jobs" : "all_matching_jobs",
+        summary_truncated: (count || 0) > rows.length,
         completed: rows.filter(row => row.status === "completed").length,
         failed: rows.filter(row => row.status === "failed").length,
         processing: rows.filter(row => row.status === "accepted" || row.status === "processing").length,
