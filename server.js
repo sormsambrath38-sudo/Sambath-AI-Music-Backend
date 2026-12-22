@@ -2096,6 +2096,8 @@ const SAMBATH_ASSISTANT_ACTIONS = {
   hook_improvement: "Improve the chorus hook. Offer three distinct, memorable and singable alternatives in the requested language, and briefly explain the emotional difference.",
   vocal_direction: "Give a practical vocal performance direction for this song, including tone, phrasing, breath, dynamics, emotional delivery and where to build intensity.",
   generate_description: "Create a concise, production-ready music description for an AI music generator. Include genre, mood, vocal delivery, instruments, tempo feel, arrangement and emotional progression. Avoid artist imitation and technical provider jargon.",
+  song_blueprint: "Create a complete but editable Song Blueprint before generation. Organize the response under these exact fields: Story Summary; Story Emotion (what the story expresses); Desired Music Feeling (how the listener should feel); Core Message; Song Structure with the purpose of each section; Original Hook Direction; Vocal Direction; Instruments and Arrangement; Tempo and Groove; Draft Song Description. Keep Story Emotion separate from Desired Music Feeling. Base every field on the user material. Mark unknown details as suggestions rather than facts. Make the plan original and singable in the requested language. Do not write a full lyric unless explicitly asked.",
+  singability_check: "Perform a careful lyrics singability review. For Khmer lyrics, assess natural Khmer word order and phrasing, syllable flow, line length consistency, breath points, natural rhyme, repeated words, hook memorability, and emotional clarity. Organize findings into: Strong Points; Must-Fix Issues; Optional Improvements; Suggested Line-Level Edits; Performance and Breath Notes. Quote only short fragments needed to identify an issue. Do not rewrite the entire song. Do not claim to verify actual pronunciation, melody, or vocal quality from text alone; explicitly say those require listening to generated audio. Preserve the writer meaning and voice.",
   companion: "Act as a supportive songwriting companion. Help the user clarify their story and emotions, then suggest a respectful creative direction. Do not invent personal facts."
 };
 
@@ -2228,7 +2230,10 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
               "For Khmer lyrics, check natural word order, pronunciation, syllable flow, breath points, rhyme where natural, and whether each line can be sung comfortably. " +
               "Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording from any reference song. " +
               "Create new imagery and wording from the user's own story; if the brief is too thin, ask a focused question instead of inventing personal facts. " +
-              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user's voice.\n\nTask: " + instruction
+              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user voice. " +
+              "For a Song Blueprint, keep Story Emotion separate from Desired Music Feeling and label proposals as suggestions. " +
+              "For a Khmer singability review, assess written text only; never claim to hear pronunciation, pitch, melody or audio performance that was not supplied. " +
+              "Return clear, actionable edits while preserving the writer intended meaning and original voice.\n\nTask: " + instruction
           },
           { role: "user", content: userBrief }
         ]
