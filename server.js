@@ -2,6 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
+const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 
 const app = express();
 
@@ -279,6 +280,31 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   }
 
   return asset;
+}
+
+async function finalizeGenerationTelemetry(taskId, status) {
+  if (!["completed", "failed"].includes(status)) return;
+  try {
+    const { data: existing, error: readError } = await supabase
+      .from("ai_generation_usage_events")
+      .select("request_started_at")
+      .eq("task_id", taskId)
+      .maybeSingle();
+    if (readError) throw readError;
+    if (!existing?.request_started_at) return;
+    const patch = buildTerminalTelemetry({
+      status,
+      requestStartedAt: existing.request_started_at,
+      completedAt: new Date()
+    });
+    const { error: updateError } = await supabase
+      .from("ai_generation_usage_events")
+      .update(patch)
+      .eq("task_id", taskId);
+    if (updateError) throw updateError;
+  } catch (error) {
+    console.error("[GENERATION TELEMETRY TERMINAL]", error.message);
+  }
 }
 
 // Authentication middleware
@@ -629,6 +655,60 @@ app.patch(
   }
 );
 
+// Admin-only finance telemetry summary. Costs remain unknown until reconciled.
+app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const month = typeof req.query.month === "string" ? req.query.month : "";
+    if (month && !/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return res.status(400).json({ ok: false, error: "month must use YYYY-MM format" });
+    }
+    const start = month ? new Date(`${month}-01T00:00:00.000Z`) : new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    const { data, error, count } = await supabase
+      .from("ai_generation_usage_events")
+      .select("task_id,user_id,provider,model,requested_duration_seconds,status,request_started_at,provider_accepted_at,completed_at,total_elapsed_seconds,provider_runtime_seconds,actual_allocated_cost_usd,cost_source,cost_note,created_at", { count: "exact" })
+      .gte("created_at", start.toISOString())
+      .lt("created_at", end.toISOString())
+      .order("created_at", { ascending: false })
+      .range(0, 4999);
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok: false, code: "GENERATION_TELEMETRY_NOT_AVAILABLE", error: "Generation telemetry is not available yet." });
+      }
+      throw error;
+    }
+    const rows = data || [];
+    const knownCosts = rows.filter(row => row.actual_allocated_cost_usd !== null && row.actual_allocated_cost_usd !== undefined);
+    const totalKnownCostUsd = knownCosts.reduce((sum, row) => sum + Number(row.actual_allocated_cost_usd || 0), 0);
+    const elapsed = rows.filter(row => row.total_elapsed_seconds !== null && row.total_elapsed_seconds !== undefined);
+    const averageElapsedSeconds = elapsed.length
+      ? elapsed.reduce((sum, row) => sum + Number(row.total_elapsed_seconds), 0) / elapsed.length
+      : null;
+    return res.json({
+      ok: true,
+      period: { month: month || start.toISOString().slice(0, 7), start: start.toISOString(), end: end.toISOString() },
+      summary: {
+        jobs: count || 0,
+        returned_jobs: rows.length,
+        completed: rows.filter(row => row.status === "completed").length,
+        failed: rows.filter(row => row.status === "failed").length,
+        processing: rows.filter(row => row.status === "accepted" || row.status === "processing").length,
+        known_cost_jobs: knownCosts.length,
+        unknown_cost_jobs: rows.length - knownCosts.length,
+        total_known_cost_usd: totalKnownCostUsd,
+        average_known_cost_usd: knownCosts.length ? totalKnownCostUsd / knownCosts.length : null,
+        average_backend_elapsed_seconds: averageElapsedSeconds
+      },
+      truncated: (count || 0) > rows.length,
+      accounting_note: "Known costs are only invoice/allocation-backed values. Unknown costs are not treated as zero. Backend elapsed time is not GPU runtime.",
+      jobs: rows
+    });
+  } catch (error) {
+    console.error("[ADMIN FINANCE TELEMETRY]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load generation finance telemetry." });
+  }
+});
+
 app.get("/api/v1/music/ace-health", async (req, res) => {
   try {
     const result = await aceRequest("/health", {
@@ -753,6 +833,8 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       model: "acestep-v15-turbo"
     };
 
+    const requestStartedAt = new Date();
+
     const result = await aceRequest("/release_task", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -814,6 +896,27 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         job_id: task.task_id,
         message: "Database did not confirm saving. Please do not generate again."
       });
+    }
+
+    try {
+      const acceptedAt = new Date();
+      const telemetry = buildAcceptedTelemetry({
+        taskId: task.task_id,
+        userId: req.user.id,
+        provider: "ace_step",
+        model: payload.model,
+        requestedDurationSeconds: payload.audio_duration,
+        inferenceSteps: payload.inference_steps,
+        thinking: payload.thinking,
+        requestStartedAt,
+        providerAcceptedAt: acceptedAt
+      });
+      const { error: telemetryError } = await supabase
+        .from("ai_generation_usage_events")
+        .upsert(telemetry, { onConflict: "task_id", ignoreDuplicates: true });
+      if (telemetryError) throw telemetryError;
+    } catch (telemetryError) {
+      console.error("[GENERATION TELEMETRY ACCEPTED]", telemetryError.message);
     }
 
     console.log(
@@ -891,6 +994,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         .eq("task_id", savedJob.task_id)
         .eq("user_id", userId);
 
+      await finalizeGenerationTelemetry(savedJob.task_id, "completed");
+
       return res.json({
         ok: true,
         job_id: savedJob.task_id,
@@ -967,6 +1072,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       .update({ status })
       .eq("task_id", savedJob.task_id)
       .eq("user_id", userId);
+
+    await finalizeGenerationTelemetry(savedJob.task_id, status);
 
     // 8. Return result
     return res.json({
