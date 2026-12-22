@@ -830,14 +830,6 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     }
     if (reservation.reference_id !== requestFingerprint) return res.status(409).json({ ok: false, code: "IDEMPOTENCY_KEY_CONFLICT", error: "This request key was already used with different song details." });
     if (["released", "refunded"].includes(reservation.status)) return res.status(409).json({ ok: false, code: "IDEMPOTENCY_KEY_CLOSED", error: "The previous generation reservation is closed. Start a new request." });
-    if (reservation.status === "settled") {
-      return res.status(503).json({
-        ok: false,
-        code: "IDEMPOTENCY_JOB_NOT_SAVED",
-        error: "This request was already charged but its provider task mapping is not available. No second provider request was sent. Keep this request key and contact Support with the request details."
-      });
-    }
-
     const { data: existingProviderTask, error: existingProviderError } = await supabase.from("music_job_provider_tasks")
       .select("provider,provider_task_id,reservation_id").eq("local_task_id", localTaskId).maybeSingle();
     if (existingProviderError) {
