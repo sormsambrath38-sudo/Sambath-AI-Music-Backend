@@ -42,3 +42,14 @@ test("README documents safe, opt-in configuration and no default paid provider",
   assert.ok(readme.includes("No paid provider or model is selected by this change."));
   assert.ok(readme.includes("AI_ASSISTANT_API_KEY"));
 });
+
+
+test("AI assistant bounds in-memory rate-limit tracking and response text size", () => {
+  assert.ok(server.includes("const maxTrackedUsers = 10000;"));
+  assert.ok(server.includes("assistantRequestWindows.size >= maxTrackedUsers"));
+  assert.ok(server.includes("content.trim().slice(0, 20000)"));
+});
+
+test("AI assistant rejects credentials and fragments embedded in provider URL", () => {
+  assert.ok(server.includes("providerUrl.username || providerUrl.password || providerUrl.hash"));
+});
