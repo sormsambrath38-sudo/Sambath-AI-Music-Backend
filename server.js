@@ -32,7 +32,7 @@ app.use(express.json({ limit: "2mb" }));
 const PORT = process.env.PORT || 3000;
 const ACE_URL = (process.env.ACE_STEP_API_URL || "").replace(/\/+$/, "");
 const ACE_KEY = process.env.ACE_STEP_API_KEY || "";
-const HEARTMULA_API_URL = (process.env.HEARTMULA_API_URL || "https://api.heartmula.com").replace(/\\/+$/, "");
+const HEARTMULA_API_URL = (process.env.HEARTMULA_API_URL || "https://api.heartmula.com").replace(/\/+$/, "");
 const HEARTMULA_API_KEY = process.env.HEARTMULA_API_KEY || "";
 const heartmulaClient = createHeartMuLaClient({ baseUrl: HEARTMULA_API_URL, apiKey: HEARTMULA_API_KEY });
 const heartmulaReady = Boolean(HEARTMULA_API_KEY);
