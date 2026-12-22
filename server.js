@@ -843,7 +843,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     }
 
     const vocalDirection = { male: "solo male lead vocal", female: "solo female lead vocal", duet: "male and female duet vocals" }[vocal];
-    const languageLabels = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", pt: "Portuguese", id: "Indonesian", hi: "Hindi", ar: "Arabic", de: "German", it: "Italian", auto: "the language used in the supplied lyrics" };
+    const languageLabels = { km: "Khmer", en: "English", th: "Thai", zh: "Chinese", ja: "Japanese", ko: "Korean", vi: "Vietnamese", es: "Spanish", fr: "French", pt: "Portuguese", id: "Indonesian", hi: "Hindi", ar: "Arabic", de: "German", it: "Italian", auto: "same language as the supplied lyrics" };
     const style = buildHeartMuLaStyle({ musicStyle, songDescription, mood, vocalDirection, languageLabel: languageLabels[vocalLanguage] || languageLabels.auto, tempo });
     let providerTask;
     const requestStartedAt = new Date();
