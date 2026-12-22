@@ -103,3 +103,16 @@ The seven action identifiers in the UI match the backend allow-list: `lyrics_gui
 The current response contract returns only the answer and does not persist provider token usage. For future usage accounting, the backend should read provider-reported usage metadata server-side (for example, prompt/input tokens, completion/output tokens, and cached input tokens when the provider documents them), validate each as a non-negative integer, and write it to a dedicated server-only usage event. Do not send the provider API key or raw provider response to the browser. Do not treat missing usage metadata as zero.
 
 The frontend request currently contains creative text (story and lyrics). Finance telemetry must store identifiers and measured usage only by default; it must not copy prompts, stories, lyrics, song descriptions, access tokens, or provider credentials into the usage ledger.
+
+## Generation telemetry constraints and access audit (2026-12-22)
+
+A focused read-only inspection of `ai_generation_usage_events` confirmed:
+
+- `model` is NOT NULL in the live table. Accepted-event builders must always provide a non-empty model identifier; do not send NULL when provider model metadata is unavailable (use the configured model identifier).
+- `task_id` has a unique index; `user_id` references `auth.users(id)` with cascade delete.
+- Status check permits `accepted`, `processing`, `completed`, and `failed`; duration is limited to 1–600 seconds when present; inference steps must be positive when present.
+- Indexes exist for model/created time, status/created time, and user/created time.
+- RLS is enabled and the inspected table currently has no policies in `pg_policies`. This is a deny-by-default posture for ordinary client roles; backend service-role access remains the intended write/read path. Do not add client policies as part of assistant telemetry.
+- The similarly named `ai_generation_usage` table was not present in the inspected public schema; the only matching table in the targeted column inspection was `ai_generation_usage_events`.
+
+These findings do not establish whether provider-specific assistant usage metadata is available. The configured provider's response contract must be confirmed before implementing token ingestion. If token metadata is absent, retain NULL and expose an explicit unknown/unreported count.
