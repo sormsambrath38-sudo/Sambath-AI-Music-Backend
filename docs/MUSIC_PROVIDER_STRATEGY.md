@@ -20,9 +20,11 @@ Each approved provider adapter should expose:
 - cancelGeneration(providerTaskId): only if provider officially supports it.
 
 ## Model selection and Khmer evaluation
-- Keep ACE-Step as the existing integration until a replacement passes tests.
-- Prepare HeartMuLa as a candidate adapter only after official API/hosting contract is confirmed.
-- Add Suno only through official authorized API access.
+- Provider priority selected by the owner: Suno first, HeartMuLa second.
+- ACE-Step is disabled for the product and must not be used as a fallback, even if legacy infrastructure is configured.
+- Suno remains unavailable until official partner access, authenticated API documentation, rights and pricing are verified.
+- HeartMuLa remains unavailable until its official API/hosting contract, paid-access implications and owner approval are verified.
+- Never silently fall back to a different provider when the selected provider is unavailable.
 - Evaluate the same owner-approved Khmer test set across providers: consonants/vowels, natural Khmer prosody, lyric fidelity, emotional arc, vocal stability, duration, repeatability and audio quality.
 - Human listening review is mandatory. Prompt compliance is not proof of Khmer singing quality.
 - Separate provider cost from user credits and subscription revenue. Never estimate provider charges without a documented rate.
