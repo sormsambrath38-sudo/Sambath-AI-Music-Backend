@@ -2620,7 +2620,7 @@ app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
     if (!auditError) auditTableReady = true;
     const checks = buildAdminSystemChecks({
       supabaseConfigured: supabaseReady,
-      musicProviderConfigured: Boolean(ACE_URL),
+      musicProviderConfigured: Boolean(ACE_URL || heartmulaReady),
       heartmulaConfigured: heartmulaReady,
       userAiConfigured: Boolean(AI_ASSISTANT_API_URL && AI_ASSISTANT_API_KEY && AI_ASSISTANT_MODEL),
       adminAiConfigured: Boolean(ADMIN_AI_ASSISTANT_API_URL && ADMIN_AI_ASSISTANT_API_KEY && ADMIN_AI_ASSISTANT_MODEL),
