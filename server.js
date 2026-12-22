@@ -2,6 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
+const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 
 const app = express();
 
@@ -291,6 +292,33 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   }
 
   return asset;
+}
+
+async function finalizeGenerationTelemetry(taskId, status) {
+  if (!["completed", "failed"].includes(status) || !supabaseReady || !supabase) return;
+  try {
+    const { data: existing, error: readError } = await supabase
+      .from("ai_generation_usage_events")
+      .select("request_started_at")
+      .eq("task_id", taskId)
+      .maybeSingle();
+    if (readError) throw readError;
+    if (!existing?.request_started_at) return;
+    const patch = buildTerminalTelemetry({
+      status,
+      requestStartedAt: existing.request_started_at,
+      completedAt: new Date()
+    });
+    const { error: updateError } = await supabase
+      .from("ai_generation_usage_events")
+      .update(patch)
+      .eq("task_id", taskId)
+      .in("status", ["accepted", "processing"])
+      .is("completed_at", null);
+    if (updateError) throw updateError;
+  } catch (error) {
+    console.error("[GENERATION TELEMETRY TERMINAL]", error.message);
+  }
 }
 
 // Authentication middleware
@@ -786,6 +814,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
       model: "acestep-v15-turbo"
     };
 
+    const requestStartedAt = new Date();
     const result = await aceRequest("/release_task", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -796,6 +825,7 @@ if (typeof music_style !== "string" || !music_style.trim()) {
     if (!task.task_id) {
       throw new Error("ACE-Step did not return a task ID");
     }
+    const providerAcceptedAt = new Date();
 
     // ==========================================
     // CREATE MUSIC JOB + METADATA + ORIGINAL V1
@@ -847,6 +877,27 @@ if (typeof music_style !== "string" || !music_style.trim()) {
         job_id: task.task_id,
         message: "Database did not confirm saving. Please do not generate again."
       });
+    }
+
+    try {
+      const telemetry = buildAcceptedTelemetry({
+        taskId: task.task_id,
+        userId: req.user.id,
+        provider: "ace_step",
+        model: payload.model,
+        requestedDurationSeconds: payload.audio_duration,
+        inferenceSteps: payload.inference_steps,
+        thinking: payload.thinking,
+        requestStartedAt,
+        providerAcceptedAt
+      });
+      const { error: telemetryError } = await supabase
+        .from("ai_generation_usage_events")
+        .upsert(telemetry, { onConflict: "task_id", ignoreDuplicates: true });
+      if (telemetryError) throw telemetryError;
+    } catch (telemetryError) {
+      // Telemetry must never turn a successfully saved music job into a failed request.
+      console.error("[GENERATION TELEMETRY ACCEPTED]", telemetryError.message);
     }
 
     console.log(
@@ -923,6 +974,7 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         .update({ status: "completed" })
         .eq("task_id", savedJob.task_id)
         .eq("user_id", userId);
+      await finalizeGenerationTelemetry(savedJob.task_id, "completed");
 
       return res.json({
         ok: true,
@@ -1000,6 +1052,7 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       .update({ status })
       .eq("task_id", savedJob.task_id)
       .eq("user_id", userId);
+    await finalizeGenerationTelemetry(savedJob.task_id, status);
 
     // 8. Return result
     return res.json({
@@ -2209,6 +2262,85 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 
 
  
+// ==========================================
+// ADMIN GENERATION USAGE TELEMETRY
+// Only verified cost allocations are counted; unknown costs remain unknown.
+// ==========================================
+app.get("/api/v1/admin/finance/generation-usage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const month = typeof req.query.month === "string" ? req.query.month : "";
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return res.status(400).json({ ok: false, error: "month must use YYYY-MM format" });
+    }
+    const now = new Date();
+    const start = month
+      ? new Date(`${month}-01T00:00:00.000Z`)
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    const { data, error, count } = await supabase
+      .from("ai_generation_usage_events")
+      .select("provider,model,gpu_type,requested_duration_seconds,status,total_elapsed_seconds,provider_runtime_seconds,actual_allocated_cost_usd,created_at", { count: "exact" })
+      .gte("created_at", start.toISOString())
+      .lt("created_at", end.toISOString())
+      .order("created_at", { ascending: false })
+      .range(0, 4999);
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok: false, code: "GENERATION_TELEMETRY_NOT_AVAILABLE", error: "Generation usage telemetry is not available yet." });
+      }
+      throw error;
+    }
+
+    const rows = Array.isArray(data) ? data : [];
+    const knownCosts = rows.filter(row => row.actual_allocated_cost_usd !== null && row.actual_allocated_cost_usd !== undefined);
+    const elapsed = rows.filter(row => row.total_elapsed_seconds !== null && row.total_elapsed_seconds !== undefined);
+    const providerRuntime = rows.filter(row => row.provider_runtime_seconds !== null && row.provider_runtime_seconds !== undefined);
+    const totalKnownCostUsd = knownCosts.reduce((sum, row) => sum + Number(row.actual_allocated_cost_usd), 0);
+    const sum = values => values.reduce((total, row) => total + Number(row), 0);
+    const average = values => values.length ? sum(values) / values.length : null;
+    const providerGroups = new Map();
+    for (const row of rows) {
+      const key = [row.provider || "unknown", row.model || "unknown"].join(" / ");
+      const group = providerGroups.get(key) || { provider: row.provider || "unknown", model: row.model || "unknown", jobs: 0, completed: 0, failed: 0, processing: 0, unknown_status: 0, known_cost_jobs: 0, known_cost_usd: 0 };
+      group.jobs += 1;
+      if (row.status === "completed") group.completed += 1;
+      else if (row.status === "failed") group.failed += 1;
+      else if (["accepted", "processing"].includes(row.status)) group.processing += 1;
+      else group.unknown_status += 1;
+      if (row.actual_allocated_cost_usd !== null && row.actual_allocated_cost_usd !== undefined) {
+        group.known_cost_jobs += 1;
+        group.known_cost_usd += Number(row.actual_allocated_cost_usd);
+      }
+      providerGroups.set(key, group);
+    }
+    const totalCount = Number.isInteger(count) ? count : rows.length;
+    return res.json({
+      ok: true,
+      period: { month: month || start.toISOString().slice(0, 7), start: start.toISOString(), end: end.toISOString() },
+      summary: {
+        jobs: totalCount,
+        returned_jobs: rows.length,
+        summary_truncated: totalCount > rows.length,
+        completed: rows.filter(row => row.status === "completed").length,
+        failed: rows.filter(row => row.status === "failed").length,
+        processing: rows.filter(row => ["accepted", "processing"].includes(row.status)).length,
+        unknown_status: rows.filter(row => !["completed", "failed", "accepted", "processing"].includes(row.status)).length,
+        known_cost_jobs: knownCosts.length,
+        unknown_cost_jobs: rows.length - knownCosts.length,
+        total_known_cost_usd: totalKnownCostUsd,
+        average_known_cost_usd: knownCosts.length ? totalKnownCostUsd / knownCosts.length : null,
+        average_backend_elapsed_seconds: average(elapsed.map(row => row.total_elapsed_seconds)),
+        average_provider_runtime_seconds: average(providerRuntime.map(row => row.provider_runtime_seconds))
+      },
+      providers: [...providerGroups.values()],
+      accounting_note: "Only invoice/allocation-backed costs are included. Unknown costs are not treated as zero. Backend elapsed time is not GPU runtime. Provider runtime is shown only when explicitly supplied by a verified source."
+    });
+  } catch (error) {
+    console.error("[ADMIN GENERATION USAGE]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load generation usage telemetry." });
+  }
+});
+
 // ==========================================
 // ADMIN FINANCE + ADMIN-ONLY AI FINANCE ASSISTANT
 // Separate credentials, route and rate limit from the end-user songwriting assistant.
