@@ -69,9 +69,11 @@ test("summarizes known and unknown job costs separately", () => {
     { status: "processing", costUsd: 0.2 }
   ]);
   assert.deepEqual(
-    { jobs: result.jobs, succeeded: result.succeeded, failed: result.failed, processing: result.processing, knownCostJobs: result.knownCostJobs, unknownCostJobs: result.unknownCostJobs, knownCostUsd: result.knownCostUsd, averageKnownCostUsd: result.averageKnownCostUsd },
-    { jobs: 3, succeeded: 1, failed: 1, processing: 1, knownCostJobs: 2, unknownCostJobs: 1, knownCostUsd: 0.6, averageKnownCostUsd: 0.3 }
+    { jobs: result.jobs, succeeded: result.succeeded, failed: result.failed, processing: result.processing, knownCostJobs: result.knownCostJobs, unknownCostJobs: result.unknownCostJobs },
+    { jobs: 3, succeeded: 1, failed: 1, processing: 1, knownCostJobs: 2, unknownCostJobs: 1 }
   );
+  assertClose(result.knownCostUsd, 0.6);
+  assertClose(result.averageKnownCostUsd, 0.3);
 });
 
 test("summarizes an empty reporting period safely", () => {
