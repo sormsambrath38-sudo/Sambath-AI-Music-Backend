@@ -3,6 +3,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
+const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
 
 const app = express();
 
@@ -421,7 +422,8 @@ app.get("/health", (req, res) => {
     service: "Sambath AI Music Backend",
     version: "3.0.0",
     ace_step_configured: Boolean(ACE_URL),
-    supabase_configured: supabaseReady
+    supabase_configured: supabaseReady,
+    music_provider_readiness: getMusicProviderReadiness(process.env)
   });
 });
 
@@ -711,6 +713,15 @@ app.get("/api/v1/music/ace-health", async (req, res) => {
 // Generate music - login required
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
+    const providerReadiness = getMusicProviderReadiness(process.env);
+    if (!providerReadiness.generation_available || !providerReadiness.selected_provider) {
+      return res.status(503).json({
+        ok: false,
+        code: "MUSIC_PROVIDER_NOT_READY",
+        error: "No approved music generation provider is currently available."
+      });
+    }
+
     const {
   title = "",
   lyrics = "",
