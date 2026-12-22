@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { createHeartMuLaClient, buildHeartMuLaStyle } = require("./lib/heartmula-client");
-const { validateIdempotencyKey, fingerprintGenerationRequest, createLocalTaskId, mapReservationError } = require("./lib/generation-request");
+const { validateIdempotencyKey, fingerprintGenerationRequest, createProviderIdempotencyKey, createLocalTaskId, mapReservationError } = require("./lib/generation-request");
 
 const app = express();
 
@@ -805,6 +805,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
 
     const requestFingerprint = fingerprintGenerationRequest({ provider, title, lyrics, songDescription, vocal, mood, musicStyle, vocalLanguage, tempo, durationSeconds, instrumental });
     const localTaskId = createLocalTaskId(req.user.id, idempotencyKey);
+    const providerIdempotencyKey = createProviderIdempotencyKey(req.user.id, idempotencyKey);
 
     // Reserve owner-configured credits before sending a paid request to HeartMuLa.
     const { data: reservationResult, error: reservationError } = await supabase.rpc("reserve_user_credits", {
@@ -875,7 +876,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     let providerTask;
     const requestStartedAt = new Date();
     try {
-      providerTask = await heartmulaClient.submitSong({ title, lyrics, style, duration: durationSeconds, idempotencyKey });
+      providerTask = await heartmulaClient.submitSong({ title, lyrics, style, duration: durationSeconds, idempotencyKey: providerIdempotencyKey });
     } catch (providerError) {
       if (!providerError.acceptanceUnknown) {
         try { await supabase.rpc("release_user_credit_reservation", { p_reservation_id: reservationId }); }
