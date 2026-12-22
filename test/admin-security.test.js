@@ -37,11 +37,13 @@ test("marks optional AI assistants as informational when not configured", () => 
   const checks = buildAdminSystemChecks({
     supabaseConfigured: true,
     musicProviderConfigured: true,
+    heartmulaConfigured: false,
     userAiConfigured: false,
     adminAiConfigured: false,
     auditTableReady: true
   });
-  assert.equal(checks.length, 5);
+  assert.equal(checks.length, 6);
+  assert.equal(checks.find((x) => x.label === "HeartMuLa API provider").severity, "warning");
   assert.equal(checks.find((x) => x.label === "User AI Assistant").severity, "info");
   assert.equal(checks.find((x) => x.label === "Admin AI Finance Assistant").severity, "info");
   assert.equal(checks.find((x) => x.label === "Supabase backend configuration").ok, true);
@@ -51,5 +53,6 @@ test("flags missing critical and operational services without revealing secrets"
   const checks = buildAdminSystemChecks({});
   assert.equal(checks.find((x) => x.label === "Supabase backend configuration").severity, "critical");
   assert.equal(checks.find((x) => x.label === "Music generation provider").severity, "warning");
+  assert.equal(checks.find((x) => x.label === "HeartMuLa API provider").severity, "warning");
   assert.equal(checks.every((x) => !("api_key" in x) && !("url" in x)), true);
 });
