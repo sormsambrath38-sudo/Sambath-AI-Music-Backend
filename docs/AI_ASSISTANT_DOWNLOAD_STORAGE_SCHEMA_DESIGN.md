@@ -74,3 +74,18 @@ Show separate totals for measured provider cost, invoice/period allocated cost, 
 
 ## Explicitly out of scope
 No SQL migration or production SQL execution; no RLS or privilege changes; no provider API calls, keys or paid subscriptions; no credit/plan/wallet changes; no Render changes, merge or deployment; and no assumption that storage provider exposes per-request egress or per-object billing.
+
+
+## Focused Supabase schema audit (2026-12-22)
+
+A read-only inspection of the current project's public schema confirmed the following implementation facts:
+
+- A focused table-name search for names containing `assistant`, `download`, `storage` or `usage` returned only `ai_generation_usage_events`. This is evidence that no obviously named assistant/download/storage event table exists; it is not proof that no differently named equivalent exists.
+- `ai_generation_usage_events` has a unique `task_id`, required `user_id`, `provider`, `model`, `status` and `request_started_at`; optional requested duration, inference steps, thinking, provider acceptance/completion timestamps, backend elapsed seconds, provider runtime, allocated USD cost, cost source and cost note.
+- Its status constraint permits only `accepted`, `processing`, `completed` and `failed`. Cost source is constrained to `provider_invoice`, `period_allocation` or `benchmark_estimate`. Provider runtime and allocated cost must be non-negative when present.
+- `music_assets` already records task/user ownership, bucket name, object path, MIME type and optional file size. `song_artworks` similarly records task/user, bucket, object path, MIME type, file size and primary-artwork state.
+- `user_song_library` records ownership and library interactions, including favorites, last played time, play count and archive time. It is not a verified download-event ledger.
+- `generation_requests` already provides per-user idempotency keys, request hashes, reservation/provider task references, lifecycle status and retry metadata. `music_job_provider_tasks` maps local task IDs to provider task IDs and reservation IDs.
+- `user_credit_wallets` separates plan and purchased balances and reserved balances by credit type. `credit_ledger` records plan/purchased deltas, source, reference and idempotency key. These are customer-credit records, not provider-cost records.
+
+Implementation consequence: reuse the existing generation telemetry and asset tables. A separate assistant-usage event table and a separate verified-download event table remain candidates only after call-site and provider-contract review. Do not treat a signed URL issuance or a library play as a completed download. Storage inventory snapshots should reference existing assets and must not duplicate asset metadata as a second source of truth.
