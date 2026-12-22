@@ -21,6 +21,8 @@ test("Community media is stored privately with short-lived signed URLs and owner
  assert.match(route,/const bucketName = "music-audio"/);
  assert.match(route,/createSignedUrl\(uploadedPath, 3600\)/);
  assert.match(route,/upsert: false/);
+ assert.match(server,/const \\{ media_bucket, media_path, \\.\\.\\.publicPost \\} = post/);
+ assert.match(server,/return \\{ \\.\\.\\.publicPost, media_url: mediaUrl/);
 });
 
 test("text Community Feed continues to work before the optional media migration is applied",()=>{
