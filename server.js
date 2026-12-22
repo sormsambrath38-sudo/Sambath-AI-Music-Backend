@@ -1826,10 +1826,21 @@ app.get("/api/v1/account/credits/ledger", requireAuth, async (req, res) => {
 });
 
 // Community Feed APIs. Every query is authenticated and user-scoped.
+const COMMUNITY_POST_SELECT = "id,user_id,author_display_name,body,visibility,song_task_id,media_bucket,media_path,media_mime_type,media_size,like_count,comment_count,created_at,updated_at,edited_at";
+const COMMUNITY_POST_SELECT_LEGACY = "id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at";
+function isMissingCommunityMediaColumns(error) {
+  return error?.code === "42703" && /media_(bucket|path|mime_type|size)/i.test(error.message || "");
+}
 async function findVisibleCommunityPost(postId, userId) {
-  const { data, error } = await supabase.from("community_posts")
-    .select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at")
+  let { data, error } = await supabase.from("community_posts")
+    .select(COMMUNITY_POST_SELECT)
     .eq("id", postId).is("deleted_at", null).maybeSingle();
+  if (isMissingCommunityMediaColumns(error)) {
+    const fallback = await supabase.from("community_posts").select(COMMUNITY_POST_SELECT_LEGACY)
+      .eq("id", postId).is("deleted_at", null).maybeSingle();
+    data = fallback.data ? { ...fallback.data, media_bucket: null, media_path: null, media_mime_type: null, media_size: null } : null;
+    error = fallback.error;
+  }
   if (error) throw error;
   return data && (data.visibility === "public" || data.user_id === userId) ? data : null;
 }
@@ -1841,10 +1852,17 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
     const { data: blocks, error: blockError } = await supabase.from("community_user_blocks")
       .select("blocked_user_id").eq("blocker_id", req.user.id);
     if (blockError) throw blockError;
-    const { data, error } = await supabase.from("community_posts")
-      .select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at")
+    let { data, error } = await supabase.from("community_posts")
+      .select(COMMUNITY_POST_SELECT)
       .is("deleted_at", null).or("visibility.eq.public,user_id.eq." + req.user.id)
       .order("created_at", { ascending: false }).limit(limit);
+    if (isMissingCommunityMediaColumns(error)) {
+      const fallback = await supabase.from("community_posts").select(COMMUNITY_POST_SELECT_LEGACY)
+        .is("deleted_at", null).or("visibility.eq.public,user_id.eq." + req.user.id)
+        .order("created_at", { ascending: false }).limit(limit);
+      data = (fallback.data || []).map(post => ({ ...post, media_bucket: null, media_path: null, media_mime_type: null, media_size: null }));
+      error = fallback.error;
+    }
     if (error) throw error;
     const blocked = new Set((blocks || []).map((x) => x.blocked_user_id));
     const posts = (data || []).filter((x) => !blocked.has(x.user_id));
@@ -1856,7 +1874,17 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
       if (result.error) throw result.error;
       liked = new Set((result.data || []).map((x) => x.post_id));
     }
-    return res.json({ ok: true, posts: posts.map((x) => ({ ...x, is_liked: liked.has(x.id) })) });
+    const hydratedPosts = await Promise.all(posts.map(async (post) => {
+      let mediaUrl = null;
+      if (post.media_bucket && post.media_path) {
+        const { data: signed, error: signedError } = await supabase.storage
+          .from(post.media_bucket).createSignedUrl(post.media_path, 3600);
+        if (signedError) console.warn("[COMMUNITY MEDIA URL]", signedError.message);
+        else mediaUrl = signed?.signedUrl || null;
+      }
+      return { ...post, media_url: mediaUrl, is_liked: liked.has(post.id) };
+    }));
+    return res.json({ ok: true, posts: hydratedPosts });
   } catch (error) {
     console.error("[COMMUNITY FEED]", error.message);
     return res.status(500).json({ ok: false, error: "Could not load the Community Feed." });
@@ -1868,7 +1896,15 @@ app.post("/api/v1/community/posts", requireAuth, async (req, res) => {
     const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
     const visibility = req.body?.visibility === "private" ? "private" : "public";
     const songTaskId = typeof req.body?.song_task_id === "string" ? req.body.song_task_id.trim() : null;
-    if (!body || body.length > 5000) return res.status(400).json({ ok: false, error: "Write a post between 1 and 5000 characters." });
+    const mediaPending = req.body?.media_pending === true;
+    if ((!body && !mediaPending) || body.length > 5000) return res.status(400).json({ ok: false, error: "Write a post or attach media. Posts are limited to 5000 characters." });
+    if (mediaPending) {
+      const { error: mediaSchemaError } = await supabase.from("community_posts").select("media_bucket").limit(1);
+      if (isMissingCommunityMediaColumns(mediaSchemaError)) {
+        return res.status(503).json({ ok: false, code: "COMMUNITY_MEDIA_MIGRATION_REQUIRED", error: "Community media is not available yet. Please publish a text post or try again later." });
+      }
+      if (mediaSchemaError) throw mediaSchemaError;
+    }
     if (songTaskId) {
       const song = await supabase.from("music_jobs").select("task_id")
         .eq("task_id", songTaskId).eq("user_id", req.user.id).maybeSingle();
@@ -1966,6 +2002,78 @@ app.delete("/api/v1/community/comments/:commentId", requireAuth, async (req, res
   }
 });
 
+
+
+function detectCommunityMedia(buffer, mimeType) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  if (mimeType === "image/jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { kind: "image", extension: "jpg" };
+  if (mimeType === "image/png" && buffer.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))) return { kind: "image", extension: "png" };
+  if (mimeType === "image/webp" && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return { kind: "image", extension: "webp" };
+  if (mimeType === "video/mp4" && buffer.toString("ascii", 4, 8) === "ftyp") return { kind: "video", extension: "mp4" };
+  if (mimeType === "video/webm" && buffer.subarray(0, 4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]))) return { kind: "video", extension: "webm" };
+  return null;
+}
+
+app.put(
+  "/api/v1/community/posts/:postId/media",
+  // Authenticate before buffering an upload so unauthenticated callers cannot
+  // consume the route's 21 MB request-body allowance.
+  requireAuth,
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"], limit: "21mb" }),
+  async (req, res) => {
+    let uploadedPath = null;
+    try {
+      const { data: post, error: postError } = await supabase.from("community_posts")
+        .select("id,user_id,media_bucket,media_path").eq("id", req.params.postId)
+        .eq("user_id", req.user.id).is("deleted_at", null).maybeSingle();
+      if (postError) throw postError;
+      if (!post) return res.status(404).json({ ok: false, error: "Post not found." });
+
+      const bytes = req.body;
+      const mimeType = String(req.get("content-type") || "").split(";")[0].toLowerCase();
+      const format = detectCommunityMedia(bytes, mimeType);
+      const maxBytes = mimeType.startsWith("video/") ? 20 * 1024 * 1024 : 5 * 1024 * 1024;
+      if (!format || !Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > maxBytes) {
+        return res.status(415).json({ ok: false, error: "Use JPG, PNG or WEBP up to 5 MB, or MP4/WEBM video up to 20 MB." });
+      }
+
+      const bucketName = "music-audio";
+      uploadedPath = "community/" + req.user.id + "/" + post.id + "/" + crypto.randomUUID() + "." + format.extension;
+      const { error: uploadError } = await supabase.storage.from(bucketName).upload(uploadedPath, bytes, {
+        contentType: mimeType, cacheControl: "3600", upsert: false
+      });
+      if (uploadError) throw uploadError;
+
+      const { data: signed, error: signedError } = await supabase.storage.from(bucketName)
+        .createSignedUrl(uploadedPath, 3600);
+      if (signedError || !signed?.signedUrl) throw signedError || new Error("Could not create media URL.");
+
+      const { data: saved, error: saveError } = await supabase.from("community_posts").update({
+        media_bucket: bucketName, media_path: uploadedPath, media_mime_type: mimeType, media_size: bytes.length,
+        updated_at: new Date().toISOString()
+      }).eq("id", post.id).eq("user_id", req.user.id).is("deleted_at", null)
+        .select("id,media_bucket,media_path,media_mime_type,media_size").single();
+      if (saveError) throw saveError;
+
+      if (post.media_bucket && post.media_path) {
+        const { error: cleanupError } = await supabase.storage.from(post.media_bucket).remove([post.media_path]);
+        if (cleanupError) console.warn("[COMMUNITY MEDIA] Previous media cleanup failed:", cleanupError.message);
+      }
+      return res.json({ ok: true, media_url: signed.signedUrl, media_mime_type: saved.media_mime_type });
+    } catch (error) {
+      if (uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from("music-audio").remove([uploadedPath]);
+        if (cleanupError) console.warn("[COMMUNITY MEDIA] Upload cleanup failed:", cleanupError.message);
+      }
+      if (isMissingCommunityMediaColumns(error)) {
+        return res.status(503).json({ ok: false, code: "COMMUNITY_MEDIA_MIGRATION_REQUIRED", error: "Community media is not available yet." });
+      }
+      console.error("[COMMUNITY MEDIA UPLOAD]", error.message);
+      return res.status(500).json({ ok: false, error: "Could not upload this post attachment." });
+    }
+  }
+);
+
 app.patch("/api/v1/community/posts/:postId", requireAuth, async (req, res) => {
   try {
     const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
@@ -1985,11 +2093,25 @@ app.patch("/api/v1/community/posts/:postId", requireAuth, async (req, res) => {
 
 app.delete("/api/v1/community/posts/:postId", requireAuth, async (req, res) => {
   try {
-    const { data, error } = await supabase.from("community_posts")
+    let { data: existing, error: readError } = await supabase.from("community_posts")
+      .select("id,media_bucket,media_path").eq("id", req.params.postId)
+      .eq("user_id", req.user.id).is("deleted_at", null).maybeSingle();
+    if (isMissingCommunityMediaColumns(readError)) {
+      const fallback = await supabase.from("community_posts").select("id")
+        .eq("id", req.params.postId).eq("user_id", req.user.id).is("deleted_at", null).maybeSingle();
+      existing = fallback.data ? { ...fallback.data, media_bucket: null, media_path: null } : null;
+      readError = fallback.error;
+    }
+    if (readError) throw readError;
+    if (!existing) return res.status(404).json({ ok: false, error: "Post not found." });
+    const { error } = await supabase.from("community_posts")
       .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      .eq("id", req.params.postId).eq("user_id", req.user.id).is("deleted_at", null).select("id").maybeSingle();
+      .eq("id", existing.id).eq("user_id", req.user.id);
     if (error) throw error;
-    if (!data) return res.status(404).json({ ok: false, error: "Post not found." });
+    if (existing.media_bucket && existing.media_path) {
+      const { error: cleanupError } = await supabase.storage.from(existing.media_bucket).remove([existing.media_path]);
+      if (cleanupError) console.warn("[COMMUNITY MEDIA] Deleted post media cleanup failed:", cleanupError.message);
+    }
     return res.json({ ok: true });
   } catch (error) {
     console.error("[COMMUNITY POST DELETE]", error.message);
