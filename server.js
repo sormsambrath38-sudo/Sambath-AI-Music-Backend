@@ -1616,12 +1616,62 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
 });
 
 
+// Owner-managed Credit Cost Rules. No defaults are inserted; unset rules remain unavailable.
+app.get("/api/v1/admin/credit-costs", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("credit_cost_rules")
+      .select("credit_type,credits_per_unit,is_enabled,updated_at")
+      .order("credit_type", { ascending: true });
+    if (error) throw error;
+    return res.json({
+      ok: true,
+      costs: data || [],
+      note: "Only owner-configured Credit costs are shown. Missing rules are not enabled automatically."
+    });
+  } catch (error) {
+    console.error("[ADMIN CREDIT COSTS]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load Credit cost settings." });
+  }
+});
+
+app.put("/api/v1/admin/credit-costs/:type", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const type = String(req.params.type || "");
+    const allowedTypes = new Set(["generation", "download", "song_doctor"]);
+    const credits = req.body?.credits_per_unit;
+    const enabled = req.body?.is_enabled;
+    if (!allowedTypes.has(type) || !Number.isSafeInteger(credits) || credits < 1 || typeof enabled !== "boolean") {
+      return res.status(400).json({ ok: false, error: "Provide a supported Credit type, a positive whole-number cost, and an enabled status." });
+    }
+    const { data, error } = await supabase.from("credit_cost_rules").upsert({
+      credit_type: type,
+      credits_per_unit: credits,
+      is_enabled: enabled,
+      updated_at: new Date().toISOString(),
+      updated_by: req.user.id
+    }, { onConflict: "credit_type" })
+      .select("credit_type,credits_per_unit,is_enabled,updated_at")
+      .single();
+    if (error) throw error;
+    return res.json({ ok: true, cost: data });
+  } catch (error) {
+    console.error("[ADMIN CREDIT COST SAVE]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not save Credit cost settings." });
+  }
+});
+
 // Account Credit Wallet: read-only, owner-scoped balances.
 app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
   try {
-    const { data, error } = await supabase.from("user_credit_wallets")
-      .select("credit_type,plan_balance,purchased_balance,reserved_plan_balance,reserved_purchased_balance,updated_at")
-      .eq("user_id", req.user.id).order("credit_type", { ascending: true });
+    const [{ data, error }, { data: costs, error: costsError }] = await Promise.all([
+      supabase.from("user_credit_wallets")
+        .select("credit_type,plan_balance,purchased_balance,reserved_plan_balance,reserved_purchased_balance,updated_at")
+        .eq("user_id", req.user.id).order("credit_type", { ascending: true }),
+      supabase.from("credit_cost_rules")
+        .select("credit_type,credits_per_unit,is_enabled")
+        .order("credit_type", { ascending: true })
+    ]);
+    if (costsError) throw costsError;
     if (error) {
       if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
         return res.status(503).json({ ok: false, code: "CREDIT_WALLET_NOT_READY", error: "Credit Wallet is not ready yet." });
@@ -1642,7 +1692,7 @@ app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
         updated_at: item.updated_at
       };
     });
-    return res.json({ ok: true, wallets });
+    return res.json({ ok: true, wallets, costs: costs || [] });
   } catch (error) {
     console.error("[ACCOUNT CREDIT WALLET]", error.message);
     return res.status(500).json({ ok: false, error: "Could not load your Credit Wallet." });
