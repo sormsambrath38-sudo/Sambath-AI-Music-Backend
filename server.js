@@ -984,7 +984,13 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
     }
 
     if (providerTask?.provider === "heartmula") {
-      const remoteTask = await heartmulaClient.getTask(providerTask.provider_task_id);
+      let remoteTask;
+      try {
+        remoteTask = await heartmulaClient.getTask(providerTask.provider_task_id);
+      } catch (providerError) {
+        console.error("[HEARTMULA STATUS]", providerError.message);
+        return res.status(503).json({ ok: false, code: providerError.code || "HEARTMULA_STATUS_UNAVAILABLE", error: "HeartMuLa status is temporarily unavailable. Please check again shortly." });
+      }
       const remoteStatus = String(remoteTask?.status || "").toLowerCase();
       let status = "processing";
       let audioSaved = false;
@@ -1004,7 +1010,10 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         return res.status(502).json({ ok: false, error: "HeartMuLa returned an unsupported task status." });
       }
 
-      if (status === "failed") {
+      if (status === "completed") {
+        try { await finalizeProviderCreditReservation(providerTask.reservation_id, "completed"); }
+        catch (settlementError) { console.error("[GENERATION CREDIT SETTLEMENT]", settlementError.message); }
+      } else if (status === "failed") {
         try { await finalizeProviderCreditReservation(providerTask.reservation_id, "failed"); }
         catch (refundError) { console.error("[GENERATION CREDIT REFUND]", refundError.message); }
       } else {
