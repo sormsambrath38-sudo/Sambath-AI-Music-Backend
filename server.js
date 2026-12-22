@@ -2096,6 +2096,9 @@ const SAMBATH_ASSISTANT_ACTIONS = {
   hook_improvement: "Improve the chorus hook. Offer three distinct, memorable and singable alternatives in the requested language, and briefly explain the emotional difference.",
   vocal_direction: "Give a practical vocal performance direction for this song, including tone, phrasing, breath, dynamics, emotional delivery and where to build intensity.",
   generate_description: "Create a concise, production-ready music description for an AI music generator. Include genre, mood, vocal delivery, instruments, tempo feel, arrangement and emotional progression. Avoid artist imitation and technical provider jargon.",
+  song_blueprint: "Return ONLY a valid JSON object, without Markdown fences or extra prose. Use exactly these string fields: story_summary, story_emotion, desired_music_feeling, core_message, song_structure, original_hook_direction, vocal_direction, instruments_arrangement, tempo_groove, draft_song_description. Keep Story Emotion separate from Desired Music Feeling. Base every field on the user material. Mark unknown details as suggestions rather than facts. Make the plan original and singable in the requested language. Do not write full lyrics unless explicitly asked.",
+  song_doctor: "Act as a professional but supportive songwriting doctor. Diagnose the supplied song without replacing it. Assess story coherence, emotional arc, originality, Khmer natural phrasing and singability, verse-to-chorus progression, hook memorability, repetition, imagery, section balance, vocal performance opportunities and production alignment with the requested mood. Return: Overall Diagnosis; What Works; Critical Issues ranked by impact; Specific Line or Section Recommendations; Hook and Structure Suggestions; Vocal and Production Notes; Recommended Next Revision. Clearly separate objective language/structure problems from subjective artistic options. Preserve the writer voice and meaning. Do not copy other songs. Do not claim to assess actual audio, melody or pronunciation from text alone.",
+  singability_check: "Perform a careful lyrics singability review. For Khmer lyrics, assess natural Khmer word order and phrasing, syllable flow, line length consistency, breath points, natural rhyme, repeated words, hook memorability, and emotional clarity. Organize findings into: Strong Points; Must-Fix Issues; Optional Improvements; Suggested Line-Level Edits; Performance and Breath Notes. Quote only short fragments needed to identify an issue. Do not rewrite the entire song. Do not claim to verify actual pronunciation, melody, or vocal quality from text alone; explicitly say those require listening to generated audio. Preserve the writer meaning and voice.",
   companion: "Act as a supportive songwriting companion. Help the user clarify their story and emotions, then suggest a respectful creative direction. Do not invent personal facts."
 };
 
@@ -2228,7 +2231,10 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
               "For Khmer lyrics, check natural word order, pronunciation, syllable flow, breath points, rhyme where natural, and whether each line can be sung comfortably. " +
               "Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording from any reference song. " +
               "Create new imagery and wording from the user's own story; if the brief is too thin, ask a focused question instead of inventing personal facts. " +
-              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user's voice.\n\nTask: " + instruction
+              "When reviewing, distinguish clear issues from subjective suggestions and preserve the user voice. " +
+              "For a Song Blueprint, keep Story Emotion separate from Desired Music Feeling and label proposals as suggestions. " +
+              "For a Khmer singability review, assess written text only; never claim to hear pronunciation, pitch, melody or audio performance that was not supplied. " +
+              "Return clear, actionable edits while preserving the writer intended meaning and original voice.\n\nTask: " + instruction
           },
           { role: "user", content: userBrief }
         ]
