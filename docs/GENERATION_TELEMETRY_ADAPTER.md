@@ -30,3 +30,5 @@ The table contains a unique `task_id`, user/provider/model identifiers, requeste
 
 - No SQL migration, production SQL execution, RLS changes, provider calls, secrets, billing changes, Render configuration, merge, or deployment are included.
 - Unknown costs remain unknown, not zero. Backend elapsed time is not GPU runtime.
+
+- Terminal finalization is conditional on the row still being `accepted` or `processing` and `completed_at IS NULL`. Repeated or concurrent polling therefore cannot rewrite the first terminal timestamp or elapsed duration.
