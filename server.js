@@ -1784,10 +1784,44 @@ app.get("/api/v1/account/credits", requireAuth, async (req, res) => {
         updated_at: item.updated_at
       };
     });
-    return res.json({ ok: true, wallets, costs: costs || [] });
+    return res.json({
+      ok: true,
+      wallets,
+      costs: costs || [],
+      // Legacy profile credits remain visible but are not silently transferred into the new wallet.
+      legacy_credits: Number.isSafeInteger(Number(req.user.credits)) ? Number(req.user.credits) : 0,
+      legacy_credits_migrated: false
+    });
   } catch (error) {
     console.error("[ACCOUNT CREDIT WALLET]", error.message);
     return res.status(500).json({ ok: false, error: "Could not load your Credit Wallet." });
+  }
+});
+
+
+ // Read-only, owner-scoped recent Credit Ledger history.
+app.get("/api/v1/account/credits/ledger", requireAuth, async (req, res) => {
+  try {
+    const rawLimit = req.query.limit === undefined ? 30 : Number(req.query.limit);
+    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) {
+      return res.status(400).json({ ok: false, error: "limit must be a whole number between 1 and 50." });
+    }
+    const { data, error } = await supabase.from("credit_ledger")
+      .select("id,credit_type,source,plan_delta,purchased_delta,note,created_at")
+      .eq("user_id", req.user.id)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(rawLimit);
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok: false, code: "CREDIT_LEDGER_NOT_READY", error: "Credit history is not available yet." });
+      }
+      throw error;
+    }
+    return res.json({ ok: true, entries: data || [], limit: rawLimit });
+  } catch (error) {
+    console.error("[ACCOUNT CREDIT LEDGER]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load Credit history." });
   }
 });
 
