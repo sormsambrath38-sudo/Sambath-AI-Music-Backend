@@ -33,6 +33,12 @@ const AI_ASSISTANT_API_URL = (process.env.AI_ASSISTANT_API_URL || "").trim();
 const AI_ASSISTANT_API_KEY = process.env.AI_ASSISTANT_API_KEY || "";
 const AI_ASSISTANT_MODEL = (process.env.AI_ASSISTANT_MODEL || "").trim();
 const AI_ASSISTANT_TIMEOUT_MS = Math.min(90000, Math.max(15000, Number(process.env.AI_ASSISTANT_TIMEOUT_MS) || 45000));
+const ADMIN_AI_ASSISTANT_API_URL = (process.env.ADMIN_AI_ASSISTANT_API_URL || "").trim();
+const ADMIN_AI_ASSISTANT_API_KEY = process.env.ADMIN_AI_ASSISTANT_API_KEY || "";
+const ADMIN_AI_ASSISTANT_MODEL = (process.env.ADMIN_AI_ASSISTANT_MODEL || "").trim();
+const ADMIN_AI_ASSISTANT_TIMEOUT_MS = Math.min(90000, Math.max(15000, Number(process.env.ADMIN_AI_ASSISTANT_TIMEOUT_MS) || 45000));
+const adminAssistantRequestWindows = new Map();
+const { resolveFinancePeriod, summarizeFinanceEntries, buildFinanceInsightMessages } = require("./lib/admin-finance-assistant");
 const assistantRequestWindows = new Map();
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -2173,6 +2179,199 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       ok: false,
       code: timedOut ? "AI_ASSISTANT_TIMEOUT" : "AI_ASSISTANT_UNAVAILABLE",
       error: timedOut ? "The assistant took too long to respond." : "The assistant is temporarily unavailable."
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+
+ 
+// ==========================================
+// ADMIN FINANCE + ADMIN-ONLY AI FINANCE ASSISTANT
+// Separate credentials, route and rate limit from the end-user songwriting assistant.
+// Finance data is read server-side and only aggregated figures are sent to the AI provider.
+// ==========================================
+function adminFinanceRateLimitAllows(userId) {
+  const now = Date.now();
+  const windowMs = 5 * 60 * 1000;
+  const limit = 3;
+  const maxTrackedUsers = 5000;
+  let current = adminAssistantRequestWindows.get(userId);
+  if (!current && adminAssistantRequestWindows.size >= maxTrackedUsers) {
+    for (const [id, window] of adminAssistantRequestWindows) {
+      if (now - window.startedAt >= windowMs) adminAssistantRequestWindows.delete(id);
+      if (adminAssistantRequestWindows.size < maxTrackedUsers) break;
+    }
+  }
+  if (!current || now - current.startedAt >= windowMs) {
+    if (!current && adminAssistantRequestWindows.size >= maxTrackedUsers) return false;
+    adminAssistantRequestWindows.set(userId, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (current.count >= limit) return false;
+  current.count += 1;
+  return true;
+}
+
+async function loadAdminFinanceEntries(period) {
+  const window = resolveFinancePeriod(period);
+  let query = supabase.from("admin_financial_entries")
+    .select("id,entry_type,category,amount_usd,currency,description,source,occurred_at,created_at", { count: "exact" })
+    .order("occurred_at", { ascending: false })
+    .range(0, 999);
+  if (window.start) query = query.gte("occurred_at", window.start);
+  if (window.end) query = query.lt("occurred_at", window.end);
+  const { data, error, count } = await query;
+  if (error) throw error;
+  const entries = Array.isArray(data) ? data : [];
+  return {
+    entries,
+    count: Number.isInteger(count) ? count : entries.length,
+    possiblyTruncated: (Number.isInteger(count) ? count : entries.length) > entries.length,
+    totals: summarizeFinanceEntries(entries)
+  };
+}
+
+app.get("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const period = assistantText(req.query.period || "30d", 20);
+    let report;
+    try { report = await loadAdminFinanceEntries(period); }
+    catch (error) {
+      if (/unsupported finance period/i.test(error.message || "")) {
+        return res.status(400).json({ ok: false, error: "Unsupported finance reporting period." });
+      }
+      throw error;
+    }
+    return res.json({
+      ok: true,
+      period,
+      totals: {
+        revenue: report.totals.recordedRevenueUsd,
+        expenses: report.totals.recordedExpensesUsd,
+        net: report.totals.recordedNetUsd,
+        entries: report.count
+      },
+      entries: report.entries,
+      possibly_truncated: report.possiblyTruncated
+    });
+  } catch (error) {
+    console.error("[ADMIN FINANCE LIST]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load recorded finance entries." });
+  }
+});
+
+app.post("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const input = req.body || {};
+    const entryType = assistantText(input.entry_type, 20).toLowerCase();
+    const amount = Number(input.amount_usd);
+    const category = assistantText(input.category, 60);
+    const description = assistantText(input.description, 500);
+    const source = assistantText(input.source || "manual", 80);
+    const currency = assistantText(input.currency || "USD", 3).toUpperCase();
+    const occurredAt = input.occurred_at == null ? new Date().toISOString() : new Date(input.occurred_at).toISOString();
+    if (!["revenue", "expense"].includes(entryType) || !Number.isFinite(amount) || amount <= 0 || amount > 100000000 ||
+        !category || !source || currency !== "USD" || !Number.isFinite(new Date(occurredAt).getTime())) {
+      return res.status(400).json({ ok: false, error: "Provide a valid revenue/expense, positive USD amount, category and source." });
+    }
+    const { data, error } = await supabase.from("admin_financial_entries").insert({
+      entry_type: entryType,
+      category,
+      amount_usd: amount,
+      currency,
+      description: description || null,
+      source,
+      occurred_at: occurredAt,
+      created_by: req.user.id
+    }).select("id,entry_type,category,amount_usd,currency,description,source,occurred_at,created_at").single();
+    if (error) throw error;
+    return res.status(201).json({ ok: true, entry: data });
+  } catch (error) {
+    if (error instanceof RangeError || error instanceof TypeError) {
+      return res.status(400).json({ ok: false, error: "Invalid finance entry date or input." });
+    }
+    console.error("[ADMIN FINANCE CREATE]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not save the finance entry." });
+  }
+});
+
+app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req, res) => {
+  if (!ADMIN_AI_ASSISTANT_API_URL || !ADMIN_AI_ASSISTANT_API_KEY || !ADMIN_AI_ASSISTANT_MODEL) {
+    return res.status(503).json({
+      ok: false,
+      code: "ADMIN_AI_ASSISTANT_NOT_CONFIGURED",
+      error: "The Admin AI Finance Assistant is not configured yet."
+    });
+  }
+  let providerUrl;
+  try {
+    providerUrl = new URL(ADMIN_AI_ASSISTANT_API_URL);
+    if (providerUrl.protocol !== "https:" || providerUrl.username || providerUrl.password || providerUrl.hash) {
+      throw new Error("Invalid Admin AI provider URL.");
+    }
+  } catch (_) {
+    return res.status(503).json({ ok: false, code: "ADMIN_AI_ASSISTANT_CONFIG_INVALID", error: "Admin AI configuration is invalid." });
+  }
+  if (!adminFinanceRateLimitAllows(req.user.id)) {
+    return res.status(429).json({ ok: false, code: "ADMIN_AI_ASSISTANT_RATE_LIMIT", error: "Please wait before requesting another finance analysis." });
+  }
+  const period = assistantText(req.body?.period || "30d", 20);
+  let report;
+  try {
+    report = await loadAdminFinanceEntries(period);
+  } catch (error) {
+    if (/unsupported finance period/i.test(error.message || "")) {
+      return res.status(400).json({ ok: false, error: "Unsupported finance reporting period." });
+    }
+    console.error("[ADMIN AI FINANCE DATA]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load finance data for analysis." });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ADMIN_AI_ASSISTANT_TIMEOUT_MS);
+  try {
+    const response = await fetch(ADMIN_AI_ASSISTANT_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + ADMIN_AI_ASSISTANT_API_KEY
+      },
+      body: JSON.stringify({
+        model: ADMIN_AI_ASSISTANT_MODEL,
+        temperature: 0.2,
+        max_tokens: 1000,
+        messages: buildFinanceInsightMessages(report.totals, period, report.count, report.possiblyTruncated)
+      }),
+      signal: controller.signal
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      console.error("[ADMIN AI FINANCE] Provider returned HTTP", response.status);
+      return res.status(502).json({ ok: false, code: "ADMIN_AI_PROVIDER_ERROR", error: "Admin AI could not complete this analysis." });
+    }
+    const answer = extractAssistantAnswer(payload);
+    if (!answer) return res.status(502).json({ ok: false, code: "ADMIN_AI_EMPTY_RESPONSE", error: "Admin AI did not return an analysis." });
+    return res.json({
+      ok: true,
+      answer,
+      finance_data: {
+        records_analyzed: report.entries.length,
+        recorded_revenue_usd: report.totals.recordedRevenueUsd,
+        recorded_expenses_usd: report.totals.recordedExpensesUsd,
+        recorded_net_usd: report.totals.recordedNetUsd,
+        possibly_truncated: report.possiblyTruncated
+      },
+      note: "Analysis uses manually recorded finance entries only. It is not a verified provider invoice or complete AI generation cost report."
+    });
+  } catch (error) {
+    const timedOut = error?.name === "AbortError";
+    console.error("[ADMIN AI FINANCE] Request failed:", timedOut ? "timeout" : (error?.message || "unknown error"));
+    return res.status(timedOut ? 504 : 502).json({
+      ok: false,
+      code: timedOut ? "ADMIN_AI_TIMEOUT" : "ADMIN_AI_UNAVAILABLE",
+      error: timedOut ? "Admin AI analysis timed out." : "Admin AI is temporarily unavailable."
     });
   } finally {
     clearTimeout(timeout);
