@@ -7,6 +7,7 @@ const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 test("SAMBATH AI Assistant exposes editable Song Blueprint and singability actions", () => {
   assert.ok(server.includes("song_blueprint:"));
   assert.ok(server.includes("singability_check:"));
+  assert.ok(server.includes("song_doctor:"));
   assert.ok(server.includes("Story Emotion separate from Desired Music Feeling"));
   assert.ok(server.includes("never claim to hear pronunciation, pitch, melody or audio performance"));
 });
