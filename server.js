@@ -49,53 +49,24 @@ const supabase = supabaseReady
     })
   : null;
 
-function aceHeaders() {
-  return {
-    "Content-Type": "application/json",
-    ...(ACE_KEY ? { Authorization: `Bearer ${ACE_KEY}` } : {})
-  };
-}
+const { createAceClient } = require("./lib/ace-client");
+const aceClient = createAceClient({ baseUrl: ACE_URL, apiKey: ACE_KEY });
 
 async function aceRequest(path, options = {}) {
-  if (!ACE_URL) {
-    throw new Error("ACE_STEP_API_URL is not configured");
-  }
-
-  console.log("[MP3 DIAG] ACE fetch started:", path);
-
-  const response = await fetch(`${ACE_URL}${path}`, {
-    ...options,
-    headers: {
-      ...aceHeaders(),
-      ...(options.headers || {})
-    }
-  });
-
-  console.log("[MP3 DIAG] ACE HTTP response:", response.status);
-
-  const text = await response.text();
-
-  console.log("[MP3 DIAG] ACE response body length:", text.length);
-
-  let data;
+  console.log("[ACE] Request started:", path);
   try {
-    data = JSON.parse(text);
-  } catch (parseError) {
-    console.error("[MP3 DIAG] ACE JSON parse failed:", parseError.message);
-    throw new Error(`ACE-Step returned invalid JSON (${response.status})`);
+    const data = await aceClient.request(path, options);
+    console.log("[ACE] Request completed:", path);
+    return data;
+  } catch (error) {
+    console.error("[ACE] Request failed:", {
+      path,
+      code: error.code || "ACE_STEP_ERROR",
+      providerStatus: error.providerStatus || null,
+      message: error.message
+    });
+    throw error;
   }
-
-  if (!response.ok || data.code >= 400) {
-    throw new Error(
-      data.error ||
-      data.detail ||
-      `ACE-Step request failed (${response.status})`
-    );
-  }
-
-  console.log("[MP3 DIAG] ACE request completed successfully");
-
-  return data;
 }
 
 async function saveAudioToStorage(taskId, userId, audioFile) {
