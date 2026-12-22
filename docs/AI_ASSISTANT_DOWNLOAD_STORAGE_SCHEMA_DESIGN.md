@@ -89,3 +89,17 @@ A read-only inspection of the current project's public schema confirmed the foll
 - `user_credit_wallets` separates plan and purchased balances and reserved balances by credit type. `credit_ledger` records plan/purchased deltas, source, reference and idempotency key. These are customer-credit records, not provider-cost records.
 
 Implementation consequence: reuse the existing generation telemetry and asset tables. A separate assistant-usage event table and a separate verified-download event table remain candidates only after call-site and provider-contract review. Do not treat a signed URL issuance or a library play as a completed download. Storage inventory snapshots should reference existing assets and must not duplicate asset metadata as a second source of truth.
+
+
+## Frontend-to-backend assistant contract audit (2026-12-22)
+
+A read-only inspection of the current frontend `index.html` confirmed that `callSambathAI()` sends an authenticated bearer token to `POST /api/v1/assistant` and expects `{ ok: true, answer: string }`. The request fields include:
+
+- `action`, `story`, `lyrics`, `song_description`, `language`, `singing_language`
+- `tempo`, `structure`, `mood`, `music_style`, `vocal`, `instruments`, `goal`, `title`
+
+The seven action identifiers in the UI match the backend allow-list: `lyrics_guide`, `generate_lyrics`, `review_lyrics`, `hook_improvement`, `vocal_direction`, `generate_description`, and `companion`.
+
+The current response contract returns only the answer and does not persist provider token usage. For future usage accounting, the backend should read provider-reported usage metadata server-side (for example, prompt/input tokens, completion/output tokens, and cached input tokens when the provider documents them), validate each as a non-negative integer, and write it to a dedicated server-only usage event. Do not send the provider API key or raw provider response to the browser. Do not treat missing usage metadata as zero.
+
+The frontend request currently contains creative text (story and lyrics). Finance telemetry must store identifiers and measured usage only by default; it must not copy prompts, stories, lyrics, song descriptions, access tokens, or provider credentials into the usage ledger.
