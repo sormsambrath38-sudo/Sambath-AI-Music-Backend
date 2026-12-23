@@ -1945,7 +1945,13 @@ app.get("/api/v1/community/creators/:creatorId", requireAuth, async (req, res) =
         else mediaUrl = signed?.signedUrl || null;
       }
       const { media_bucket, media_path, ...publicPost } = post;
-      return { ...publicPost, media_url: mediaUrl };
+      return {
+        ...publicPost,
+        author_display_name: creator.display_name,
+        author_avatar_url: creator.avatar_url,
+        author_bio: creator.bio,
+        media_url: mediaUrl
+      };
     }));
     return res.json({ ok: true, creator, posts: hydratedPosts });
   } catch (error) {
