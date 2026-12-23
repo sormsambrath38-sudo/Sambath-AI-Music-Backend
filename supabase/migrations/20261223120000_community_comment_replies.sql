@@ -22,9 +22,18 @@ BEGIN
   END IF;
 END $$;
 
-ALTER TABLE public.community_comments
-  ADD CONSTRAINT community_comments_no_self_parent_check
-  CHECK (parent_comment_id IS NULL OR parent_comment_id <> id);
+DO $
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'community_comments_no_self_parent_check'
+      AND conrelid = 'public.community_comments'::regclass
+  ) THEN
+    ALTER TABLE public.community_comments
+      ADD CONSTRAINT community_comments_no_self_parent_check
+      CHECK (parent_comment_id IS NULL OR parent_comment_id <> id);
+  END IF;
+END $;
 
 CREATE INDEX IF NOT EXISTS community_comments_post_parent_created_idx
   ON public.community_comments (post_id, parent_comment_id, created_at)
