@@ -1827,6 +1827,44 @@ app.get("/api/v1/account/credits/ledger", requireAuth, async (req, res) => {
 });
 
 
+const communityCreatorCache = new Map();
+const communityCreatorLookups = new Map();
+const COMMUNITY_CREATOR_CACHE_TTL_MS = 60 * 1000;
+const COMMUNITY_CREATOR_CACHE_MAX = 500;
+
+async function loadPublicCommunityCreator(creatorId) {
+  const now = Date.now();
+  const cached = communityCreatorCache.get(creatorId);
+  if (cached && cached.expiresAt > now) return cached.creator;
+  if (cached) communityCreatorCache.delete(creatorId);
+  if (communityCreatorLookups.has(creatorId)) return communityCreatorLookups.get(creatorId);
+
+  const lookup = (async () => {
+    const { data, error } = await supabase.auth.admin.getUserById(creatorId);
+    if (error) throw error;
+    if (!data?.user) return null;
+    const creator = publicCommunityCreator(data.user);
+    if (communityCreatorCache.size >= COMMUNITY_CREATOR_CACHE_MAX) {
+      for (const [id, entry] of communityCreatorCache) {
+        if (entry.expiresAt <= Date.now()) communityCreatorCache.delete(id);
+        if (communityCreatorCache.size < COMMUNITY_CREATOR_CACHE_MAX) break;
+      }
+      if (communityCreatorCache.size >= COMMUNITY_CREATOR_CACHE_MAX) {
+        const oldestKey = communityCreatorCache.keys().next().value;
+        if (oldestKey) communityCreatorCache.delete(oldestKey);
+      }
+    }
+    communityCreatorCache.set(creatorId, { creator, expiresAt: Date.now() + COMMUNITY_CREATOR_CACHE_TTL_MS });
+    return creator;
+  })();
+  communityCreatorLookups.set(creatorId, lookup);
+  try {
+    return await lookup;
+  } finally {
+    communityCreatorLookups.delete(creatorId);
+  }
+}
+
 function publicCommunityCreator(authUser) {
   const metadata = authUser?.user_metadata && typeof authUser.user_metadata === "object"
     ? authUser.user_metadata : {};
@@ -1884,9 +1922,8 @@ app.get("/api/v1/community/creators/:creatorId", requireAuth, async (req, res) =
     if (blockedByError) throw blockedByError;
     if ((blockedBy || []).length) return res.status(404).json({ ok: false, error: "Creator not found." });
 
-    const { data: authResult, error: authLookupError } = await supabase.auth.admin.getUserById(creatorId);
-    if (authLookupError || !authResult?.user) return res.status(404).json({ ok: false, error: "Creator not found." });
-    const creator = publicCommunityCreator(authResult.user);
+    const creator = await loadPublicCommunityCreator(creatorId);
+    if (!creator) return res.status(404).json({ ok: false, error: "Creator not found." });
     let { data: posts, error } = await supabase.from("community_posts")
       .select(COMMUNITY_POST_SELECT)
       .eq("user_id", creatorId).eq("visibility", "public").is("deleted_at", null)
@@ -1948,12 +1985,12 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
     }
     const creatorIds = [...new Set(posts.map((post) => post.user_id).filter(Boolean))];
     const creatorEntries = await Promise.all(creatorIds.map(async (creatorId) => {
-      const { data: authResult, error: lookupError } = await supabase.auth.admin.getUserById(creatorId);
-      if (lookupError || !authResult?.user) {
+      try {
+        return [creatorId, await loadPublicCommunityCreator(creatorId)];
+      } catch (lookupError) {
         console.warn("[COMMUNITY CREATOR LOOKUP]", lookupError?.message || "User not found");
         return [creatorId, null];
       }
-      return [creatorId, publicCommunityCreator(authResult.user)];
     }));
     const creatorMap = new Map(creatorEntries);
     const hydratedPosts = await Promise.all(posts.map(async (post) => {
