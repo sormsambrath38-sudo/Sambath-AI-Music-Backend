@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/community-creator-public-profile-2026-12-23
 
 jobs:
   check:
