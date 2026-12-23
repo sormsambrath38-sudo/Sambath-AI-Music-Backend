@@ -2083,10 +2083,18 @@ app.get("/api/v1/community/posts/:postId/comments", requireAuth, async (req, res
     const post = await findVisibleCommunityPost(req.params.postId, req.user.id);
     if (!post) return res.status(404).json({ ok: false, error: "Post not found." });
     const { data, error } = await supabase.from("community_comments")
-      .select("id,post_id,user_id,author_display_name,body,created_at,edited_at")
-      .eq("post_id", post.id).is("deleted_at", null).order("created_at", { ascending: true }).limit(100);
+      .select("id,post_id,user_id,parent_comment_id,author_display_name,body,created_at,edited_at")
+      .eq("post_id", post.id).is("deleted_at", null).order("created_at", { ascending: true }).limit(200);
     if (error) throw error;
-    return res.json({ ok: true, comments: data || [] });
+    const comments = await Promise.all((data || []).map(async (comment) => {
+      const creator = await loadPublicCommunityCreator(comment.user_id);
+      return {
+        ...comment,
+        author_display_name: creator?.display_name || comment.author_display_name || "SAMBATH AI MUSIC MEMBER",
+        author_avatar_url: creator?.avatar_url || null
+      };
+    }));
+    return res.json({ ok: true, comments });
   } catch (error) {
     console.error("[COMMUNITY COMMENTS]", error.message);
     return res.status(500).json({ ok: false, error: "Could not load comments." });
@@ -2099,18 +2107,33 @@ app.post("/api/v1/community/posts/:postId/comments", requireAuth, async (req, re
     if (!post) return res.status(404).json({ ok: false, error: "Post not found." });
     const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
     if (!body || body.length > 2000) return res.status(400).json({ ok: false, error: "Write a comment between 1 and 2000 characters." });
+    const parentCommentId = typeof req.body?.parent_comment_id === "string" ? req.body.parent_comment_id : null;
+    if (parentCommentId) {
+      const { data: parent, error: parentError } = await supabase.from("community_comments")
+        .select("id,post_id,parent_comment_id").eq("id", parentCommentId)
+        .eq("post_id", post.id).is("deleted_at", null).maybeSingle();
+      if (parentError) throw parentError;
+      if (!parent || parent.parent_comment_id) {
+        return res.status(400).json({ ok: false, error: "Replies must target an existing top-level comment on this post." });
+      }
+    }
+    const creator = await loadPublicCommunityCreator(req.user.id);
     const { data, error } = await supabase.from("community_comments").insert({
-      post_id: post.id, user_id: req.user.id, author_display_name: "SAMBATH AI MUSIC MEMBER", body
-    }).select("id,post_id,user_id,author_display_name,body,created_at").single();
+      post_id: post.id, user_id: req.user.id, parent_comment_id: parentCommentId,
+      author_display_name: creator?.display_name || "SAMBATH AI MUSIC MEMBER", body
+    }).select("id,post_id,user_id,parent_comment_id,author_display_name,body,created_at").single();
     if (error) throw error;
     const counted = await supabase.from("community_comments").select("id", { count: "exact", head: true })
       .eq("post_id", post.id).is("deleted_at", null);
     if (counted.error) throw counted.error;
     const saved = await supabase.from("community_posts").update({ comment_count: Number(counted.count || 0) }).eq("id", post.id);
     if (saved.error) throw saved.error;
-    return res.status(201).json({ ok: true, comment: data });
+    return res.status(201).json({ ok: true, comment: { ...data, author_display_name: creator?.display_name || "SAMBATH AI MUSIC MEMBER", author_avatar_url: creator?.avatar_url || null } });
   } catch (error) {
     console.error("[COMMUNITY COMMENT CREATE]", error.message);
+    if (error?.code === "42703" && String(error.message || "").includes("parent_comment_id")) {
+      return res.status(503).json({ ok: false, error: "Comment replies are being prepared. Please try again after the database update." });
+    }
     return res.status(500).json({ ok: false, error: "Could not add your comment." });
   }
 });
