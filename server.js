@@ -1946,6 +1946,16 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
       if (result.error) throw result.error;
       liked = new Set((result.data || []).map((x) => x.post_id));
     }
+    const creatorIds = [...new Set(posts.map((post) => post.user_id).filter(Boolean))];
+    const creatorEntries = await Promise.all(creatorIds.map(async (creatorId) => {
+      const { data: authResult, error: lookupError } = await supabase.auth.admin.getUserById(creatorId);
+      if (lookupError || !authResult?.user) {
+        console.warn("[COMMUNITY CREATOR LOOKUP]", lookupError?.message || "User not found");
+        return [creatorId, null];
+      }
+      return [creatorId, publicCommunityCreator(authResult.user)];
+    }));
+    const creatorMap = new Map(creatorEntries);
     const hydratedPosts = await Promise.all(posts.map(async (post) => {
       let mediaUrl = null;
       if (post.media_bucket && post.media_path) {
@@ -1955,7 +1965,15 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
         else mediaUrl = signed?.signedUrl || null;
       }
       const { media_bucket, media_path, ...publicPost } = post;
-      return { ...publicPost, media_url: mediaUrl, is_liked: liked.has(post.id) };
+      const creator = creatorMap.get(post.user_id);
+      return {
+        ...publicPost,
+        author_display_name: creator?.display_name || post.author_display_name || "SAMBATH AI MUSIC MEMBER",
+        author_avatar_url: creator?.avatar_url || null,
+        author_bio: creator?.bio || "",
+        media_url: mediaUrl,
+        is_liked: liked.has(post.id)
+      };
     }));
     return res.json({ ok: true, posts: hydratedPosts });
   } catch (error) {
