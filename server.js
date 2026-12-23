@@ -372,7 +372,8 @@ async function requireAuth(req, res, next) {
       id: authData.user.id,
       email: authData.user.email,
       role: profile.role,
-      credits: profile.credits
+      credits: profile.credits,
+      user_metadata: authData.user.user_metadata || {}
     };
 
     next();
@@ -1825,6 +1826,64 @@ app.get("/api/v1/account/credits/ledger", requireAuth, async (req, res) => {
   }
 });
 
+
+const communityCreatorCache = new Map();
+const communityCreatorLookups = new Map();
+const COMMUNITY_CREATOR_CACHE_TTL_MS = 60 * 1000;
+const COMMUNITY_CREATOR_CACHE_MAX = 500;
+
+async function loadPublicCommunityCreator(creatorId) {
+  const now = Date.now();
+  const cached = communityCreatorCache.get(creatorId);
+  if (cached && cached.expiresAt > now) return cached.creator;
+  if (cached) communityCreatorCache.delete(creatorId);
+  if (communityCreatorLookups.has(creatorId)) return communityCreatorLookups.get(creatorId);
+
+  const lookup = (async () => {
+    const { data, error } = await supabase.auth.admin.getUserById(creatorId);
+    if (error) throw error;
+    if (!data?.user) return null;
+    const creator = publicCommunityCreator(data.user);
+    if (communityCreatorCache.size >= COMMUNITY_CREATOR_CACHE_MAX) {
+      for (const [id, entry] of communityCreatorCache) {
+        if (entry.expiresAt <= Date.now()) communityCreatorCache.delete(id);
+        if (communityCreatorCache.size < COMMUNITY_CREATOR_CACHE_MAX) break;
+      }
+      if (communityCreatorCache.size >= COMMUNITY_CREATOR_CACHE_MAX) {
+        const oldestKey = communityCreatorCache.keys().next().value;
+        if (oldestKey) communityCreatorCache.delete(oldestKey);
+      }
+    }
+    communityCreatorCache.set(creatorId, { creator, expiresAt: Date.now() + COMMUNITY_CREATOR_CACHE_TTL_MS });
+    return creator;
+  })();
+  communityCreatorLookups.set(creatorId, lookup);
+  try {
+    return await lookup;
+  } finally {
+    communityCreatorLookups.delete(creatorId);
+  }
+}
+
+function publicCommunityCreator(authUser) {
+  const metadata = authUser?.user_metadata && typeof authUser.user_metadata === "object"
+    ? authUser.user_metadata : {};
+  const displayName = typeof metadata.full_name === "string" ? metadata.full_name.trim().slice(0, 60) : "";
+  const bio = typeof metadata.bio === "string" ? metadata.bio.trim().slice(0, 180) : "";
+  const rawAvatar = typeof metadata.avatar_url === "string" ? metadata.avatar_url.trim() : "";
+  let avatarUrl = null;
+  try {
+    const parsed = new URL(rawAvatar);
+    if (parsed.protocol === "https:") avatarUrl = parsed.toString();
+  } catch {}
+  return {
+    id: authUser?.id || null,
+    display_name: displayName || "SAMBATH AI MUSIC MEMBER",
+    bio,
+    avatar_url: avatarUrl
+  };
+}
+
 // Community Feed APIs. Every query is authenticated and user-scoped.
 const COMMUNITY_POST_SELECT = "id,user_id,author_display_name,body,visibility,song_task_id,media_bucket,media_path,media_mime_type,media_size,like_count,comment_count,created_at,updated_at,edited_at";
 const COMMUNITY_POST_SELECT_LEGACY = "id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at";
@@ -1844,6 +1903,56 @@ async function findVisibleCommunityPost(postId, userId) {
   if (error) throw error;
   return data && (data.visibility === "public" || data.user_id === userId) ? data : null;
 }
+
+
+app.get("/api/v1/community/creators/:creatorId", requireAuth, async (req, res) => {
+  try {
+    const creatorId = String(req.params.creatorId || "");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(creatorId)) {
+      return res.status(400).json({ ok: false, error: "Invalid Creator ID." });
+    }
+    const { data: blocks, error: blockError } = await supabase.from("community_user_blocks")
+      .select("blocked_user_id").eq("blocker_id", req.user.id);
+    if (blockError) throw blockError;
+    if ((blocks || []).some((item) => item.blocked_user_id === creatorId)) {
+      return res.status(404).json({ ok: false, error: "Creator not found." });
+    }
+    const { data: blockedBy, error: blockedByError } = await supabase.from("community_user_blocks")
+      .select("blocker_id").eq("blocker_id", creatorId).eq("blocked_user_id", req.user.id).limit(1);
+    if (blockedByError) throw blockedByError;
+    if ((blockedBy || []).length) return res.status(404).json({ ok: false, error: "Creator not found." });
+
+    const creator = await loadPublicCommunityCreator(creatorId);
+    if (!creator) return res.status(404).json({ ok: false, error: "Creator not found." });
+    let { data: posts, error } = await supabase.from("community_posts")
+      .select(COMMUNITY_POST_SELECT)
+      .eq("user_id", creatorId).eq("visibility", "public").is("deleted_at", null)
+      .order("created_at", { ascending: false }).limit(30);
+    if (isMissingCommunityMediaColumns(error)) {
+      const fallback = await supabase.from("community_posts").select(COMMUNITY_POST_SELECT_LEGACY)
+        .eq("user_id", creatorId).eq("visibility", "public").is("deleted_at", null)
+        .order("created_at", { ascending: false }).limit(30);
+      posts = (fallback.data || []).map(post => ({ ...post, media_bucket: null, media_path: null, media_mime_type: null, media_size: null }));
+      error = fallback.error;
+    }
+    if (error) throw error;
+    const hydratedPosts = await Promise.all((posts || []).map(async (post) => {
+      let mediaUrl = null;
+      if (post.media_bucket && post.media_path) {
+        const { data: signed, error: signedError } = await supabase.storage
+          .from(post.media_bucket).createSignedUrl(post.media_path, 3600);
+        if (signedError) console.warn("[COMMUNITY CREATOR MEDIA URL]", signedError.message);
+        else mediaUrl = signed?.signedUrl || null;
+      }
+      const { media_bucket, media_path, ...publicPost } = post;
+      return { ...publicPost, media_url: mediaUrl };
+    }));
+    return res.json({ ok: true, creator, posts: hydratedPosts });
+  } catch (error) {
+    console.error("[COMMUNITY CREATOR PROFILE]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load Creator Profile." });
+  }
+});
 
 app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
   try {
@@ -1874,6 +1983,16 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
       if (result.error) throw result.error;
       liked = new Set((result.data || []).map((x) => x.post_id));
     }
+    const creatorIds = [...new Set(posts.map((post) => post.user_id).filter(Boolean))];
+    const creatorEntries = await Promise.all(creatorIds.map(async (creatorId) => {
+      try {
+        return [creatorId, await loadPublicCommunityCreator(creatorId)];
+      } catch (lookupError) {
+        console.warn("[COMMUNITY CREATOR LOOKUP]", lookupError?.message || "User not found");
+        return [creatorId, null];
+      }
+    }));
+    const creatorMap = new Map(creatorEntries);
     const hydratedPosts = await Promise.all(posts.map(async (post) => {
       let mediaUrl = null;
       if (post.media_bucket && post.media_path) {
@@ -1883,7 +2002,15 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
         else mediaUrl = signed?.signedUrl || null;
       }
       const { media_bucket, media_path, ...publicPost } = post;
-      return { ...publicPost, media_url: mediaUrl, is_liked: liked.has(post.id) };
+      const creator = creatorMap.get(post.user_id);
+      return {
+        ...publicPost,
+        author_display_name: creator?.display_name || post.author_display_name || "SAMBATH AI MUSIC MEMBER",
+        author_avatar_url: creator?.avatar_url || null,
+        author_bio: creator?.bio || "",
+        media_url: mediaUrl,
+        is_liked: liked.has(post.id)
+      };
     }));
     return res.json({ ok: true, posts: hydratedPosts });
   } catch (error) {
@@ -1913,7 +2040,7 @@ app.post("/api/v1/community/posts", requireAuth, async (req, res) => {
       if (!song.data) return res.status(404).json({ ok: false, error: "The selected song was not found." });
     }
     const { data, error } = await supabase.from("community_posts").insert({
-      user_id: req.user.id, author_display_name: "SAMBATH AI MUSIC MEMBER",
+      user_id: req.user.id, author_display_name: publicCommunityCreator({ id: req.user.id, user_metadata: req.user.user_metadata }).display_name,
       body, visibility, song_task_id: songTaskId
     }).select("id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at").single();
     if (error) throw error;
