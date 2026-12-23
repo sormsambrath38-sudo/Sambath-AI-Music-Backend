@@ -1846,6 +1846,39 @@ function publicCommunityCreator(authUser) {
   };
 }
 
+// Short-lived, bounded cache avoids repeating Supabase Auth admin lookups
+// for the same Creator across overlapping Community Feed requests.
+const COMMUNITY_CREATOR_CACHE_TTL_MS = 30_000;
+const COMMUNITY_CREATOR_CACHE_MAX = 500;
+const communityCreatorCache = new Map();
+const communityCreatorLookups = new Map();
+
+async function getPublicCommunityCreator(creatorId) {
+  const now = Date.now();
+  const cached = communityCreatorCache.get(creatorId);
+  if (cached && cached.expiresAt > now) return cached.creator;
+  if (cached) communityCreatorCache.delete(creatorId);
+  if (communityCreatorLookups.has(creatorId)) return communityCreatorLookups.get(creatorId);
+
+  const lookup = (async () => {
+    try {
+      const { data, error } = await supabase.auth.admin.getUserById(creatorId);
+      if (error || !data?.user) return null;
+      const creator = publicCommunityCreator(data.user);
+      if (communityCreatorCache.size >= COMMUNITY_CREATOR_CACHE_MAX) {
+        const oldestKey = communityCreatorCache.keys().next().value;
+        if (oldestKey) communityCreatorCache.delete(oldestKey);
+      }
+      communityCreatorCache.set(creatorId, { creator, expiresAt: Date.now() + COMMUNITY_CREATOR_CACHE_TTL_MS });
+      return creator;
+    } finally {
+      communityCreatorLookups.delete(creatorId);
+    }
+  })();
+  communityCreatorLookups.set(creatorId, lookup);
+  return lookup;
+}
+
 // Community Feed APIs. Every query is authenticated and user-scoped.
 const COMMUNITY_POST_SELECT = "id,user_id,author_display_name,body,visibility,song_task_id,media_bucket,media_path,media_mime_type,media_size,like_count,comment_count,created_at,updated_at,edited_at";
 const COMMUNITY_POST_SELECT_LEGACY = "id,user_id,author_display_name,body,visibility,song_task_id,like_count,comment_count,created_at,updated_at,edited_at";
@@ -1884,9 +1917,8 @@ app.get("/api/v1/community/creators/:creatorId", requireAuth, async (req, res) =
     if (blockedByError) throw blockedByError;
     if ((blockedBy || []).length) return res.status(404).json({ ok: false, error: "Creator not found." });
 
-    const { data: authResult, error: authLookupError } = await supabase.auth.admin.getUserById(creatorId);
-    if (authLookupError || !authResult?.user) return res.status(404).json({ ok: false, error: "Creator not found." });
-    const creator = publicCommunityCreator(authResult.user);
+    const creator = await getPublicCommunityCreator(creatorId);
+    if (!creator) return res.status(404).json({ ok: false, error: "Creator not found." });
     let { data: posts, error } = await supabase.from("community_posts")
       .select(COMMUNITY_POST_SELECT)
       .eq("user_id", creatorId).eq("visibility", "public").is("deleted_at", null)
@@ -1948,12 +1980,8 @@ app.get("/api/v1/community/posts", requireAuth, async (req, res) => {
     }
     const creatorIds = [...new Set(posts.map((post) => post.user_id).filter(Boolean))];
     const creatorEntries = await Promise.all(creatorIds.map(async (creatorId) => {
-      const { data: authResult, error: lookupError } = await supabase.auth.admin.getUserById(creatorId);
-      if (lookupError || !authResult?.user) {
-        console.warn("[COMMUNITY CREATOR LOOKUP]", lookupError?.message || "User not found");
-        return [creatorId, null];
-      }
-      return [creatorId, publicCommunityCreator(authResult.user)];
+      const creator = await getPublicCommunityCreator(creatorId);
+      return [creatorId, creator];
     }));
     const creatorMap = new Map(creatorEntries);
     const hydratedPosts = await Promise.all(posts.map(async (post) => {
