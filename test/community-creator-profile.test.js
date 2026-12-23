@@ -13,7 +13,7 @@ const route = server.slice(routeStart, routeEnd);
 
 test("Creator public serializer exposes only the approved public allowlist", () => {
   assert.ok(helperStart >= 0 && helperEnd > helperStart, "public Creator serializer must exist");
-  for (const field of ["id:", "display_name:", "bio:", "avatar_url:"]) {
+  for (const field of ["id:", "display_name:", "bio,", "avatar_url:"]) {
     assert.ok(helper.includes(field), "missing public field " + field);
   }
   for (const privateField of ["email:", "credits:", "role:", "birthday:", "cover_url:"]) {
