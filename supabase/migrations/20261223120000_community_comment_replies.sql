@@ -22,7 +22,7 @@ BEGIN
   END IF;
 END $$;
 
-DO $
+DO $guard$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -33,7 +33,7 @@ BEGIN
       ADD CONSTRAINT community_comments_no_self_parent_check
       CHECK (parent_comment_id IS NULL OR parent_comment_id <> id);
   END IF;
-END $;
+END $guard$;
 
 CREATE INDEX IF NOT EXISTS community_comments_post_parent_created_idx
   ON public.community_comments (post_id, parent_comment_id, created_at)
