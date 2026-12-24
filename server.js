@@ -434,6 +434,41 @@ app.get("/health", (req, res) => {
   });
 });
 
+/**
+ * Return the active generation price for the provider selected by the backend.
+ * The browser never reads the global legacy credit_cost_rules for music pricing.
+ * The atomic reservation RPC remains authoritative at generation time.
+ */
+app.get("/api/v1/music/generation-quote", requireAuth, async (req, res) => {
+  try {
+    const readiness = getMusicProviderReadiness(process.env);
+    if (!readiness.generation_available || !readiness.selected_provider) {
+      return res.status(503).json({ ok:false, code:"MUSIC_PROVIDER_NOT_READY", error:"No approved music provider is ready." });
+    }
+    const { data, error } = await supabase
+      .from("provider_credit_cost_rules")
+      .select("provider,credit_type,credits_per_unit,is_enabled")
+      .eq("provider", readiness.selected_provider)
+      .eq("credit_type", "generation")
+      .eq("is_enabled", true)
+      .maybeSingle();
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok:false, code:"PROVIDER_PRICING_NOT_READY", error:"Provider-specific pricing has not been installed." });
+      }
+      throw error;
+    }
+    const credits = Number(data?.credits_per_unit);
+    if (!data || !Number.isSafeInteger(credits) || credits < 1) {
+      return res.status(503).json({ ok:false, code:"PROVIDER_CREDIT_COST_NOT_CONFIGURED", error:"The selected provider has no active generation price." });
+    }
+    return res.json({ ok:true, provider:data.provider, credit_type:data.credit_type, credits_per_song:credits });
+  } catch (error) {
+    console.error("[MUSIC GENERATION QUOTE]", error.message);
+    return res.status(500).json({ ok:false, code:"GENERATION_QUOTE_FAILED", error:"Could not load the provider generation price." });
+  }
+});
+
 app.get("/api/v1/auth/check", requireAuth, (req, res) => {
   res.json({
     ok: true,
@@ -731,13 +766,6 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
     const idempotencyKey = req.get("Idempotency-Key");
     if (!idempotencyKey) return res.status(400).json({ ok:false, code:"IDEMPOTENCY_KEY_REQUIRED", error:"Idempotency-Key is required." });
 
-    const { data: costRule, error: costError } = await supabase.from("credit_cost_rules")
-      .select("credits_per_unit,is_enabled").eq("credit_type","generation").maybeSingle();
-    if (costError) throw costError;
-    if (!costRule || !costRule.is_enabled || !Number.isSafeInteger(Number(costRule.credits_per_unit)) || Number(costRule.credits_per_unit)<1) {
-      return res.status(503).json({ ok:false, code:"CREDIT_COST_NOT_CONFIGURED", error:"Song generation is paused until the owner configures the SAMBATH Credit cost." });
-    }
-
     const client = createHeartMuLaClient({
       apiKey: process.env.HEARTMULA_API_KEY,
       baseUrl: process.env.HEARTMULA_API_BASE_URL || undefined,
@@ -764,7 +792,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       provider_task_id:result.providerTaskId || result.request?.provider_task_id || null,
       status:result.status || result.request?.status || "queued",
       reused:Boolean(result.reused),
-      credits:result.credits || result.request?.credits_amount || Number(costRule.credits_per_unit)
+      credits:result.credits || result.request?.credits_amount || null
     });
   } catch (error) {
     console.error("[HEARTMULA GENERATE]", error.code || error.message);
