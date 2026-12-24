@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
+const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 
 const app = express();
 
@@ -2531,8 +2532,28 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     goal ? "Review goal: " + goal : ""
   ].filter(Boolean).join("\n\n");
 
+  if (!supabaseReady || !supabase) {
+    return res.status(503).json({ ok: false, code: "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE", error: "Assistant accounting is not available yet." });
+  }
+
+  let reservation;
+  try {
+    // Validate exact model price configuration before any billable provider call.
+    assistantCostRates();
+    reservation = await reserveAssistantBudget(supabase, { userId: req.user.id });
+  } catch (budgetError) {
+    const limitReached = budgetError?.code === "AI_ASSISTANT_BUDGET_LIMIT_REACHED";
+    console.error("[AI ASSISTANT] Budget reservation failed:", limitReached ? "limit reached" : "accounting unavailable");
+    return res.status(limitReached ? 429 : 503).json({
+      ok: false,
+      code: limitReached ? "AI_ASSISTANT_BUDGET_LIMIT_REACHED" : "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE",
+      error: limitReached ? "The AI assistant pilot budget has been reached." : "The assistant is temporarily unavailable."
+    });
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AI_ASSISTANT_TIMEOUT_MS);
+  let reservationSettled = false;
   try {
     const response = await fetch(AI_ASSISTANT_API_URL, {
       method: "POST",
@@ -2582,14 +2603,41 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       console.error("[AI ASSISTANT] Provider returned no usable answer.");
       return res.status(502).json({ ok: false, code: "AI_ASSISTANT_EMPTY_RESPONSE", error: "The assistant did not return a result." });
     }
-    return res.json({ ok: true, answer });
+    const usage = payload?.usage;
+    const inputTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens);
+    const outputTokens = Number(usage?.completion_tokens ?? usage?.output_tokens);
+    if (!Number.isInteger(inputTokens) || inputTokens < 0 || !Number.isInteger(outputTokens) || outputTokens < 0) {
+      // Keep the reservation active: the provider may have charged this request,
+      // but without usage metadata we must not invent a cost or release the budget.
+      console.error("[AI ASSISTANT] Usage metadata missing; reservation retained for reconciliation.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
+
+    try {
+      await settleAssistantBudget(supabase, reservation, {
+        inputTokens,
+        outputTokens,
+        model: AI_ASSISTANT_MODEL,
+        action
+      });
+      reservationSettled = true;
+    } catch (settlementError) {
+      // Do not release: the provider completed work and the cost is not yet reconciled.
+      console.error("[AI ASSISTANT] Usage settlement failed; reservation retained.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
+    return res.json({ ok: true, answer, usage_recorded: true });
   } catch (error) {
+    // A network failure or timeout is ambiguous: the provider may have accepted
+    // and billed the request before the connection failed. Retain the reservation
+    // for admin reconciliation rather than releasing budget that may already be spent.
     const timedOut = error?.name === "AbortError";
-    console.error("[AI ASSISTANT] Request failed:", timedOut ? "timeout" : (error?.message || "unknown error"));
+    console.error("[AI ASSISTANT] Request outcome unknown; budget reservation retained for reconciliation:", timedOut ? "timeout" : (error?.message || "unknown error"));
     return res.status(timedOut ? 504 : 502).json({
       ok: false,
-      code: timedOut ? "AI_ASSISTANT_TIMEOUT" : "AI_ASSISTANT_UNAVAILABLE",
-      error: timedOut ? "The assistant took too long to respond." : "The assistant is temporarily unavailable."
+      code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN",
+      usage_pending: true,
+      error: timedOut ? "The assistant request timed out; its usage is being held for reconciliation." : "The assistant request outcome is uncertain; its usage is being held for reconciliation."
     });
   } finally {
     clearTimeout(timeout);
@@ -2598,6 +2646,42 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 
 
  
+// ==========================================
+// ADMIN AI ASSISTANT USAGE & PILOT BUDGET
+// ==========================================
+app.get("/api/v1/admin/finance/assistant-usage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const periodKey = process.env.AI_ASSISTANT_BUDGET_PERIOD_KEY || "pilot-lifetime";
+    const [{ data: budget, error: budgetError }, { data: events, error: eventsError, count }] = await Promise.all([
+      supabase.from("ai_assistant_budget_periods")
+        .select("period_key,limit_usd,settled_usd,reserved_usd,updated_at")
+        .eq("period_key", periodKey)
+        .maybeSingle(),
+      supabase.from("ai_assistant_usage_events")
+        .select("model,action,input_tokens,output_tokens,total_tokens,input_cost_usd,output_cost_usd,total_cost_usd,cost_basis,created_at", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .range(0, 499)
+    ]);
+    if (budgetError || eventsError) throw new Error("Unable to load assistant usage ledger.");
+    return res.json({
+      ok: true,
+      budget: budget ? {
+        period_key: budget.period_key,
+        limit_usd: Number(budget.limit_usd),
+        settled_usd: Number(budget.settled_usd),
+        reserved_usd: Number(budget.reserved_usd),
+        remaining_usd: Math.max(0, Number(budget.limit_usd) - Number(budget.settled_usd) - Number(budget.reserved_usd)),
+        updated_at: budget.updated_at
+      } : null,
+      usage_events: events || [],
+      usage_event_count: count || 0
+    });
+  } catch (error) {
+    console.error("[ADMIN FINANCE] Assistant usage query failed:", error?.message || "unknown error");
+    return res.status(500).json({ ok: false, error: "Unable to load assistant usage report." });
+  }
+});
+
 // ==========================================
 // ADMIN GENERATION USAGE TELEMETRY
 // Only verified cost allocations are counted; unknown costs remain unknown.

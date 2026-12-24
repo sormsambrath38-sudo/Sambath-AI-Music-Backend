@@ -28,7 +28,9 @@ test("AI assistant validates user content, rate limits, and times out safely", (
   assert.ok(server.includes("assistantRateLimitAllows(req.user.id)"));
   assert.ok(server.includes("new AbortController()"));
   assert.ok(server.includes("controller.abort()"));
-  assert.ok(server.includes('code: timedOut ? "AI_ASSISTANT_TIMEOUT"'));
+  assert.ok(server.includes('code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN"'));
+  assert.ok(server.includes("budget reservation retained for reconciliation"));
+  assert.ok(server.includes("usage_pending: true"));
 });
 
 test("AI assistant does not expose provider response details or claim to perform music actions", () => {
