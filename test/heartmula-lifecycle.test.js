@@ -45,6 +45,7 @@ test("starts once, persists provider task and settles credits after job save", a
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
+  assert.ok(Number.isFinite(Date.parse(result.providerAcceptedAt)));
   assert.match(overrides.generatedArgs.style, /Soft piano, rain ambience/);
   assert.match(overrides.generatedArgs.style, /72 BPM/);
   assert.deepEqual(f.calls, ["find", "reserve", "create-request", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
