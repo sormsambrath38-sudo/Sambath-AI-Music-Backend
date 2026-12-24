@@ -28,7 +28,7 @@ function fixture(overrides = {}) {
     async releaseCredits() { calls.push("release"); },
     async createMusicJob() { calls.push("create-job"); return { task_id: "local-job-1" }; },
     async settleCredits() { calls.push("settle"); },
-    async markJobSaved() { calls.push("job-saved"); },
+    async markJobSaved() { calls.push("job-saved"); },\n    async getReservation() { calls.push("get-reservation"); return { user_id:"user-1", credit_type:"generation", provider:"heartmula", status:"reserved" }; },
     ...overrides.store
   };
   const client = {
@@ -47,7 +47,7 @@ test("starts once, persists provider task and settles credits after job save", a
 });
 
 test("does not resubmit a previously accepted provider task", async () => {
-  const existing = { request_hash: require("../lib/heartmula-generation").generationFingerprint(input), provider: "heartmula", provider_task_id: "already-accepted", status: "provider_accepted" };
+  const existing = { id:"request-1", user_id:"user-1", idempotency_key:key, request_hash: require("../lib/heartmula-generation").generationFingerprint(input), request_payload:input, reservation_id:"reservation-1", credits_amount:5, provider: "heartmula", provider_task_id: "already-accepted", status: "provider_accepted" };
   const f = fixture({ existing });
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.reused, true);
