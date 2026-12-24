@@ -33,14 +33,14 @@ test("migration reports actual over-budget settlement instead of hiding it", () 
 });
 
 test("assistant budget settlement retries must match the original usage event", () => {
-  assert.match(sql, /v_existing_event\\.input_tokens <> p_input_tokens/);
-  assert.match(sql, /v_existing_event\\.output_tokens <> p_output_tokens/);
-  assert.match(sql, /v_existing_event\\.total_cost_usd <> round\\(p_actual_cost_usd, 8\\)/);
-  assert.match(sql, /v_existing_event\\.input_cost_usd <> round\\(p_input_cost_usd, 8\\)/);
-  assert.match(sql, /v_existing_event\\.output_cost_usd <> round\\(p_output_cost_usd, 8\\)/);
+  assert.match(sql, /v_existing_event\.input_tokens <> p_input_tokens/);
+  assert.match(sql, /v_existing_event\.output_tokens <> p_output_tokens/);
+  assert.match(sql, /v_existing_event\.total_cost_usd <> round\(p_actual_cost_usd, 8\)/);
+  assert.match(sql, /v_existing_event\.input_cost_usd <> round\(p_input_cost_usd, 8\)/);
+  assert.match(sql, /v_existing_event\.output_cost_usd <> round\(p_output_cost_usd, 8\)/);
   assert.match(sql, /Assistant budget settlement idempotency conflict/);
 });
 
 test("assistant budget reservations serialize the same operation ID globally", () => {
-  assert.match(sql, /pg_advisory_xact_lock\\(hashtextextended\\(p_operation_id::text, 0\\)\\)/);
+  assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\(p_operation_id::text, 0\)\)/);
 });
