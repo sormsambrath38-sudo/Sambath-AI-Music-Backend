@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - feat/community-creator-public-profile-2026-12-23
+      - feat/heartmula-generation-integration
 
 jobs:
   check:
