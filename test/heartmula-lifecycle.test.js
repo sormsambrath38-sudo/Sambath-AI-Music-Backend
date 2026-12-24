@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startHeartMuLaGeneration, providerErrorIsDefinitive } = require("../lib/heartmula-lifecycle");
+const { startHeartMuLaGeneration, recoverAcceptedHeartMuLaRequest, providerErrorIsDefinitive } = require("../lib/heartmula-lifecycle");
 
 const input = {
   rights_confirmed: true, instrumental: false, vocal: "male", tempo: 72,
@@ -101,4 +101,29 @@ test("only definite provider 4xx errors are classified as safe rejection", () =>
   assert.equal(providerErrorIsDefinitive({ status: 422 }), true);
   assert.equal(providerErrorIsDefinitive({ status: 503 }), false);
   assert.equal(providerErrorIsDefinitive({ code: "ETIMEDOUT" }), false);
+});
+
+test("recovers a persisted accepted task without calling the provider again", async () => {
+  const { canonicalGenerationInput, generationFingerprint } = require("../lib/heartmula-generation");
+  const payload = canonicalGenerationInput(input);
+  const request = { id:"r1", user_id:"user-1", provider:"heartmula", provider_task_id:"provider-task-1",
+    reservation_id:"reservation-1", request_payload:payload, request_hash:generationFingerprint(payload),
+    idempotency_key:key, status:"recovery_required" };
+  const calls=[];
+  const store={
+    async getReservation(id){calls.push("reservation");return {id,user_id:"user-1",credit_type:"generation",provider:"heartmula",status:"reserved"};},
+    async createMusicJob(args){calls.push("job");assert.equal(args.providerTaskId,"provider-task-1");return {task_id:"local-job-1"};},
+    async settleCredits(){calls.push("settle");},
+    async markJobSaved(){calls.push("saved");}
+  };
+  const result=await recoverAcceptedHeartMuLaRequest({request,store});
+  assert.equal(result.jobId,"local-job-1");
+  assert.deepEqual(calls,["reservation","job","settle","saved"]);
+});
+
+test("refuses recovery when persisted payload fingerprint does not match", async () => {
+  const request={id:"r1",user_id:"user-1",provider:"heartmula",provider_task_id:"pt1",
+    reservation_id:"res1",request_payload:input,request_hash:"0".repeat(64),idempotency_key:key,status:"recovery_required"};
+  const store={async getReservation(){throw new Error("must not reach reservation");}};
+  await assert.rejects(recoverAcceptedHeartMuLaRequest({request,store}),e=>e.code==="GENERATION_RECOVERY_FINGERPRINT_MISMATCH");
 });
