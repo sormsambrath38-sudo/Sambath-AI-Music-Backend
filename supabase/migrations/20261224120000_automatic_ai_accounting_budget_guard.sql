@@ -140,6 +140,8 @@ $$;
 create or replace function public.settle_ai_assistant_budget(
   p_operation_id uuid,
   p_actual_cost_usd numeric,
+  p_input_cost_usd numeric,
+  p_output_cost_usd numeric,
   p_model text,
   p_action text,
   p_input_tokens integer,
@@ -155,6 +157,8 @@ declare
   v_actual numeric(14,8);
 begin
   if p_operation_id is null or p_actual_cost_usd is null or p_actual_cost_usd < 0
+     or p_input_cost_usd is null or p_input_cost_usd < 0
+     or p_output_cost_usd is null or p_output_cost_usd < 0
      or p_input_tokens < 0 or p_output_tokens < 0 then
     raise exception 'Invalid assistant budget settlement parameters';
   end if;
@@ -171,6 +175,9 @@ begin
   if v_res.status <> 'reserved' then raise exception 'Assistant budget reservation is not active'; end if;
 
   v_actual := round(p_actual_cost_usd, 8);
+  if round(p_input_cost_usd + p_output_cost_usd, 8) <> v_actual then
+    raise exception 'Input/output costs must sum to actual cost';
+  end if;
 
   update public.ai_assistant_budget_periods
   set reserved_usd = greatest(0, reserved_usd - v_res.reserved_usd),
@@ -188,7 +195,7 @@ begin
   ) values (
     p_operation_id, v_res.user_id, coalesce(nullif(p_model,''),'unknown'),
     coalesce(nullif(p_action,''),'unknown'), p_input_tokens, p_output_tokens,
-    p_input_tokens + p_output_tokens, 0, 0, v_actual,
+    p_input_tokens + p_output_tokens, round(p_input_cost_usd, 8), round(p_output_cost_usd, 8), v_actual,
     coalesce(nullif(p_cost_basis,''),'configured_token_rates')
   );
 
@@ -227,8 +234,8 @@ end;
 $$;
 
 revoke all on function public.reserve_ai_assistant_budget(text, uuid, uuid, numeric, numeric) from public, anon, authenticated;
-revoke all on function public.settle_ai_assistant_budget(uuid, numeric, text, text, integer, integer, text) from public, anon, authenticated;
+revoke all on function public.settle_ai_assistant_budget(uuid, numeric, numeric, numeric, text, text, integer, integer, text) from public, anon, authenticated;
 revoke all on function public.release_ai_assistant_budget(uuid) from public, anon, authenticated;
 grant execute on function public.reserve_ai_assistant_budget(text, uuid, uuid, numeric, numeric) to service_role;
-grant execute on function public.settle_ai_assistant_budget(uuid, numeric, text, text, integer, integer, text) to service_role;
+grant execute on function public.settle_ai_assistant_budget(uuid, numeric, numeric, numeric, text, text, integer, integer, text) to service_role;
 grant execute on function public.release_ai_assistant_budget(uuid) to service_role;
