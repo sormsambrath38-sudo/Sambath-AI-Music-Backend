@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
+const { reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 
 const app = express();
 
@@ -2531,8 +2532,26 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     goal ? "Review goal: " + goal : ""
   ].filter(Boolean).join("\n\n");
 
+  if (!supabaseReady || !supabase) {
+    return res.status(503).json({ ok: false, code: "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE", error: "Assistant accounting is not available yet." });
+  }
+
+  let reservation;
+  try {
+    reservation = await reserveAssistantBudget(supabase, { userId: req.user.id });
+  } catch (budgetError) {
+    const limitReached = budgetError?.code === "AI_ASSISTANT_BUDGET_LIMIT_REACHED";
+    console.error("[AI ASSISTANT] Budget reservation failed:", limitReached ? "limit reached" : "accounting unavailable");
+    return res.status(limitReached ? 429 : 503).json({
+      ok: false,
+      code: limitReached ? "AI_ASSISTANT_BUDGET_LIMIT_REACHED" : "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE",
+      error: limitReached ? "The AI assistant pilot budget has been reached." : "The assistant is temporarily unavailable."
+    });
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AI_ASSISTANT_TIMEOUT_MS);
+  let reservationSettled = false;
   try {
     const response = await fetch(AI_ASSISTANT_API_URL, {
       method: "POST",
@@ -2582,8 +2601,38 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       console.error("[AI ASSISTANT] Provider returned no usable answer.");
       return res.status(502).json({ ok: false, code: "AI_ASSISTANT_EMPTY_RESPONSE", error: "The assistant did not return a result." });
     }
-    return res.json({ ok: true, answer });
+    const usage = payload?.usage;
+    const inputTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens);
+    const outputTokens = Number(usage?.completion_tokens ?? usage?.output_tokens);
+    if (!Number.isInteger(inputTokens) || inputTokens < 0 || !Number.isInteger(outputTokens) || outputTokens < 0) {
+      // Keep the reservation active: the provider may have charged this request,
+      // but without usage metadata we must not invent a cost or release the budget.
+      console.error("[AI ASSISTANT] Usage metadata missing; reservation retained for reconciliation.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
+
+    try {
+      await settleAssistantBudget(supabase, reservation, {
+        inputTokens,
+        outputTokens,
+        model: AI_ASSISTANT_MODEL,
+        action
+      });
+      reservationSettled = true;
+    } catch (settlementError) {
+      // Do not release: the provider completed work and the cost is not yet reconciled.
+      console.error("[AI ASSISTANT] Usage settlement failed; reservation retained.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
+    return res.json({ ok: true, answer, usage_recorded: true });
   } catch (error) {
+    if (!reservationSettled) {
+      try {
+        await releaseAssistantBudget(supabase, reservation);
+      } catch (_) {
+        console.error("[AI ASSISTANT] Failed to release reservation after provider error.");
+      }
+    }
     const timedOut = error?.name === "AbortError";
     console.error("[AI ASSISTANT] Request failed:", timedOut ? "timeout" : (error?.message || "unknown error"));
     return res.status(timedOut ? 504 : 502).json({
