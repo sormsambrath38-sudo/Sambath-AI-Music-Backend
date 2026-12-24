@@ -743,6 +743,11 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       baseUrl: process.env.HEARTMULA_API_BASE_URL || undefined,
       timeoutMs: Number(process.env.HEARTMULA_API_TIMEOUT_MS) || 30000
     });
+    const account = await client.getAccount();
+    const accountData = account?.data || account;
+    if (accountData?.api_available !== true) {
+      return res.status(402).json({ ok:false, code:"HEARTMULA_API_NOT_AVAILABLE", error:"The HeartMuLa API account is not currently enabled for generation. Check its plan and API credits." });
+    }
     const store = createHeartMuLaSupabaseStore(supabase);
     const result = await startHeartMuLaGeneration({
       userId: req.user.id,
@@ -854,8 +859,8 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       let savedAudio = null;
 
       if (status === "completed") {
-        const audioBuffer = validateHeartMuLaMp3(await client.getTaskContent(providerTask.provider_task_id));
-        savedAudio = await providerStore.saveMp3(savedJob.task_id,userId,audioBuffer);
+        const audio = validateHeartMuLaMp3(await client.getTaskContent(providerTask.provider_task_id));
+        savedAudio = await providerStore.saveMp3(savedJob.task_id,userId,audio.buffer);
         await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"audio_saved",error_code:null});
         await providerStore.updateJobStatus(savedJob.task_id,userId,"completed");
         await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"completed",completed_at:new Date().toISOString(),error_code:null});
