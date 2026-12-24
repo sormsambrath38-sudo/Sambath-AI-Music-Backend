@@ -48,7 +48,8 @@ test("starts a vocal task with an idempotency key", async () => {
     idempotencyKey: "sambath-user-job-123",
     title: "Rainy Night",
     style: "Khmer emotional ballad",
-    lyrics: "Verse one"
+    lyrics: "Verse one",
+    duration: 120
   });
   assert.equal(result.task_id, "task-123");
   assert.equal(called.url, "https://api.heartmula.com/v1/generate");
@@ -57,7 +58,8 @@ test("starts a vocal task with an idempotency key", async () => {
     model: "heartmula-v1",
     style: "Khmer emotional ballad",
     lyrics: "Verse one",
-    title: "Rainy Night"
+    title: "Rainy Night",
+    duration: 120
   });
 });
 
