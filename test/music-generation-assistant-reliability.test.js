@@ -63,3 +63,13 @@ test("Assistant releases budget only for definitive provider 4xx rejection; ambi
   assert.match(assistantRoute, /usage_pending: !reservationSettled/);
   assert.match(assistantRoute, /Request outcome unknown; budget reservation retained for reconciliation/);
 });
+
+test("Music generation route does not expose raw provider or database error messages", () => {
+  const start = server.indexOf('app.post("/api/v1/music/generate"');
+  const end = server.indexOf('app.get("/api/v1/music/jobs/:id"', start);
+  assert.ok(start >= 0 && end > start);
+  const route = server.slice(start, end);
+  assert.match(route, /const publicMessage = safeClientMessage/);
+  assert.match(route, /"We could not start your song\. Please try again later\."/);
+  assert.doesNotMatch(route, /error:\s*error\.message/);
+});
