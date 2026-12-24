@@ -2,7 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
-const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
+const { buildAcceptedTelemetry, buildTerminalTelemetry, persistAcceptedGenerationTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
 const { createHeartMuLaClient } = require("./lib/heartmula-client");
 const { createHeartMuLaSupabaseStore } = require("./lib/heartmula-supabase-store");
@@ -299,6 +299,26 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
   }
 
   return asset;
+}
+
+
+async function recordAcceptedGenerationTelemetry({ taskId, providerTaskId, userId, requestStartedAt, requestedDurationSeconds }) {
+  if (!supabaseReady || !supabase) return;
+  try {
+    await persistAcceptedGenerationTelemetry(supabase, {
+      taskId,
+      providerTaskId,
+      userId,
+      provider: "heartmula",
+      model: "heartmula-v1",
+      requestedDurationSeconds,
+      requestStartedAt,
+      providerAcceptedAt: new Date()
+    });
+  } catch (error) {
+    // Telemetry must never turn a provider-accepted song into a failed generation response.
+    console.error("[GENERATION TELEMETRY ACCEPTED]", error.message);
+  }
 }
 
 async function finalizeGenerationTelemetry(taskId, status) {
@@ -777,6 +797,7 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       return res.status(402).json({ ok:false, code:"HEARTMULA_API_NOT_AVAILABLE", error:"The HeartMuLa API account is not currently enabled for generation. Check its plan and API credits." });
     }
     const store = createHeartMuLaSupabaseStore(supabase);
+    const requestStartedAt = new Date();
     const result = await startHeartMuLaGeneration({
       userId: req.user.id,
       idempotencyKey,
@@ -784,6 +805,16 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       client,
       store
     });
+
+    if (!result.reused && result.jobId && result.providerTaskId) {
+      await recordAcceptedGenerationTelemetry({
+        taskId: result.jobId,
+        providerTaskId: result.providerTaskId,
+        userId: req.user.id,
+        requestStartedAt,
+        requestedDurationSeconds: req.body?.duration_seconds
+      });
+    }
 
     return res.status(202).json({
       ok:true,
