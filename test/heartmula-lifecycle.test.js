@@ -28,6 +28,7 @@ function fixture(overrides = {}) {
     async releaseCredits() { calls.push("release"); },
     async createMusicJob() { calls.push("create-job"); return { task_id: "local-job-1" }; },
     async settleCredits() { calls.push("settle"); },
+    async markJobSaved() { calls.push("job-saved"); },
     ...overrides.store
   };
   const client = {
@@ -42,7 +43,7 @@ test("starts once, persists provider task and settles credits after job save", a
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
-  assert.deepEqual(f.calls, ["find", "create-request", "reserve", "submitting", "provider-post", "accepted", "create-job", "settle"]);
+  assert.deepEqual(f.calls, ["find", "create-request", "reserve", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
 });
 
 test("does not resubmit a previously accepted provider task", async () => {
