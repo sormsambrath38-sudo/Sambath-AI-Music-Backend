@@ -724,16 +724,14 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       });
     }
 
-    // Safety interlock: this legacy handler below is ACE-Step-specific. Never
-    // route a provider-ready HeartMuLa request into the ACE-Step payload/client.
-    // The dedicated HeartMuLa request/job lifecycle must be integrated first.
-    if (providerReadiness.selected_provider !== "ace_step") {
-      return res.status(503).json({
-        ok: false,
-        code: "MUSIC_PROVIDER_INTEGRATION_PENDING",
-        error: "The selected music provider is not connected to the generation lifecycle yet."
-      });
-    }
+    // Safety interlock: this legacy handler below is ACE-Step-specific and
+    // ACE-Step is excluded from the product. Do not allow any provider readiness
+    // setting to fall through into this legacy paid-generation request.
+    return res.status(503).json({
+      ok: false,
+      code: "MUSIC_PROVIDER_INTEGRATION_PENDING",
+      error: "The approved music provider is not connected to the complete generation lifecycle yet."
+    });
 
     const {
   title = "",
