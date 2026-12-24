@@ -46,12 +46,14 @@ test("starts once, persists provider task and settles credits after job save", a
   assert.deepEqual(f.calls, ["find", "reserve", "create-request", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
 });
 
-test("does not resubmit a previously accepted provider task", async () => {
+test("does not resubmit a provider-accepted task before its local job is saved", async () => {
   const existing = { request_hash: require("../lib/heartmula-generation").generationFingerprint(input), provider: "heartmula", provider_task_id: "already-accepted", status: "provider_accepted" };
   const f = fixture({ existing });
-  const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
-  assert.equal(result.reused, true);
-  assert.equal(f.calls.length, 1);
+  await assert.rejects(
+    startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client }),
+    error => error.code === "GENERATION_RECOVERY_REQUIRED"
+  );
+  assert.deepEqual(f.calls, ["find"]);
 });
 
 test("rejects reuse of an idempotency key for different content", async () => {
@@ -108,7 +110,7 @@ test("returns the local job ID when reusing an accepted provider task", async ()
     request_hash: require("../lib/heartmula-generation").generationFingerprint(input),
     provider: "heartmula",
     provider_task_id: "already-accepted",
-    status: "provider_accepted"
+    status: "job_saved"
   };
   const f = fixture({
     existing,
