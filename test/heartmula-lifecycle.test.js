@@ -102,3 +102,27 @@ test("only definite provider 4xx errors are classified as safe rejection", () =>
   assert.equal(providerErrorIsDefinitive({ status: 503 }), false);
   assert.equal(providerErrorIsDefinitive({ code: "ETIMEDOUT" }), false);
 });
+
+test("returns the local job ID when reusing an accepted provider task", async () => {
+  const existing = {
+    request_hash: require("../lib/heartmula-generation").generationFingerprint(input),
+    provider: "heartmula",
+    provider_task_id: "already-accepted",
+    status: "provider_accepted"
+  };
+  const f = fixture({
+    existing,
+    store: {
+      async findJobByProviderTask() {
+        return { local_task_id: "local-job-existing" };
+      }
+    }
+  });
+  const result = await startHeartMuLaGeneration({
+    userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client
+  });
+  assert.equal(result.reused, true);
+  assert.equal(result.jobId, "local-job-existing");
+  assert.equal(result.providerTaskId, "already-accepted");
+  assert.deepEqual(f.calls, ["find"]);
+});
