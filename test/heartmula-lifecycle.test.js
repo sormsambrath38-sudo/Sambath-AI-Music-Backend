@@ -15,14 +15,14 @@ function fixture(overrides = {}) {
   const calls = [];
   const request = {
     id: "request-1", user_id: "user-1", idempotency_key: key,
-    request_hash: null, provider: "heartmula", status: "received"
+    request_hash: null, provider: "heartmula", status: "credits_reserved", reservation_id: "reservation-1", credits_amount: 5
   };
   const store = {
     async findRequest() { calls.push("find"); return overrides.existing || null; },
-    async createRequest(row) { calls.push("create-request"); request.request_hash = row.request_hash; return request; },
-    async reserveCredits() { calls.push("reserve"); return { id: "reservation-1", credits_amount: 5 }; },
+    async createRequest(row) { calls.push("create-request"); Object.assign(request,row); return request; },
+    async reserveCredits() { calls.push("reserve"); return { id: "reservation-1", credits_amount: 5, status:"reserved" }; },
     async markSubmitting() { calls.push("submitting"); },
-    async markAccepted() { calls.push("accepted"); },
+    async markAccepted(r,v,a) { calls.push("accepted"); r.provider_task_id=a.providerTaskId; return r; },
     async markFailed() { calls.push("failed"); },
     async markRecoveryRequired() { calls.push("recovery"); },
     async releaseCredits() { calls.push("release"); },
@@ -43,7 +43,7 @@ test("starts once, persists provider task and settles credits after job save", a
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
-  assert.deepEqual(f.calls, ["find", "create-request", "reserve", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
+  assert.deepEqual(f.calls, ["find", "reserve", "create-request", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
 });
 
 test("does not resubmit a previously accepted provider task", async () => {
