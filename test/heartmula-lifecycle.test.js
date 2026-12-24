@@ -28,7 +28,8 @@ function fixture(overrides = {}) {
     async releaseCredits() { calls.push("release"); },
     async createMusicJob() { calls.push("create-job"); return { task_id: "local-job-1" }; },
     async settleCredits() { calls.push("settle"); },
-    async markJobSaved() { calls.push("job-saved"); },\n    async getReservation() { calls.push("get-reservation"); return { user_id:"user-1", credit_type:"generation", provider:"heartmula", status:"reserved" }; },
+    async markJobSaved() { calls.push("job-saved"); },
+    async getReservation() { calls.push("get-reservation"); return { user_id:"user-1", credit_type:"generation", provider:"heartmula", status:"reserved" }; },
     ...overrides.store
   };
   const client = {
