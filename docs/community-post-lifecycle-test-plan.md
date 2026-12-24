@@ -14,7 +14,11 @@ The live Supabase project was inspected read-only on 2026-12-24.
 - public.community_comments currently has nullable deleted_at and parent_comment_id; replies are constrained to the same post.
 - public.community_user_blocks and public.community_reports exist.
 - public.user_song_library already has nullable archived_at; this is the user's song library and must not be repurposed as Community Post archive state.
-- RLS is enabled on the inspected community tables. The read-only pg_policies inspection returned no policies for community_posts, community_comments, community_user_blocks, community_reports, or user_song_library. Confirm the intended service-role-only access model and grants before proposing any direct-client access. Do not infer that RLS alone authorizes a client.
+- RLS is enabled on the inspected community tables. The read-only pg_policies inspection returned no policies for community_posts, community_comments, community_user_blocks, community_reports, or user_song_library. The read-only table-grant inspection showed postgres and service_role grants for the inspected community tables, with no anon/authenticated grants returned. This supports a backend-mediated access design, but verify every relevant table and effective role before release. Do not infer that RLS alone authorizes a client.
+- Backend server.js initializes its Supabase client from the server-side SUPABASE_SECRET_KEY environment variable; requireAuth validates the supplied bearer token with auth.getUser(token), then loads the profile. Community write routes generally include owner filters (user_id = req.user.id). Keep the secret key server-only; never expose it in frontend bundles or logs.
+- The music-audio bucket is private. The inspected storage.objects policy list contained no explicit policies for music-audio; the backend uploads and signs community media URLs server-side. Signed URLs are currently created with a 3600-second lifetime. Test URL expiry, authorization before issuing URLs, and the effect of URL forwarding.
+- Current community post delete code sets deleted_at and then immediately attempts Storage removal for the post media. This is incompatible with full media restore during the chosen 30-day window and must be changed only in a separately approved implementation.
+- The feed query excludes posts from users blocked by the current viewer; the creator profile route checks both block directions. Add a regression test to decide and enforce consistent two-way block behavior across feed, profile, comments, saved lists, and media.
 - Existing migrations include the community feed, post media, and comment replies migrations. No lifecycle migration has been applied as part of this draft.
 
 ## 2. Test environment and identities
@@ -153,6 +157,13 @@ After implementation is separately approved:
 - Define inclusive/exclusive 30-day boundary and user-facing countdown wording.
 - Choose and approve a purge execution mechanism; none is assumed active by this draft.
 
-## 14. Explicit non-actions
+## 14. Additional security audit observations (read-only)
 
-This is a test-plan document only. No database schema, RLS policy, table, row, function, trigger, bucket, object, scheduler, API, or frontend code was changed. No migration was executed, no test was run, no branch was created, no paid resource was started, and no merge or deployment was performed.
+- Supabase Security Advisor reported a warning that leaked-password protection is disabled.
+- Supabase Security Advisor reported that authenticated users can execute public.is_admin() as a SECURITY DEFINER function. Review whether browser clients need this RPC; if not, plan a least-privilege permission change after separate approval. No function or grant was changed during this audit.
+- GitHub search of the frontend repository for SUPABASE_SECRET_KEY returned no matches. This is a narrow search result, not proof that no secret or equivalent credential exists in every built artifact; inspect release bundles and deployment configuration before launch.
+- The music-audio bucket is private, which is appropriate for server-mediated signed URL delivery. Do not make it public to simplify Community media display.
+
+## 15. Explicit non-actions
+
+This is a test-plan document only. The Supabase inspection used read-only metadata and SELECT queries. No database schema, RLS policy, grant, table, row, function, trigger, bucket, object, scheduler, API, or frontend code was changed. No migration was executed, no test was run, no branch was created, no paid resource was started, and no merge or deployment was performed.
