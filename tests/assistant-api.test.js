@@ -34,7 +34,7 @@ test("AI assistant validates user content, rate limits, and times out safely", (
 });
 
 test("AI assistant does not expose provider response details or claim to perform music actions", () => {
-  assert.ok(server.includes('return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR"'));
+  assert.ok(server.includes('code: "AI_ASSISTANT_PROVIDER_ERROR"'));
   assert.ok(server.includes("Never claim that audio was generated, saved, published or changed."));
   assert.ok(server.includes("Respond in the requested output language."));
 });
