@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
-const { reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
+const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 
 const app = express();
 
@@ -2538,6 +2538,8 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 
   let reservation;
   try {
+    // Validate exact model price configuration before any billable provider call.
+    assistantCostRates();
     reservation = await reserveAssistantBudget(supabase, { userId: req.user.id });
   } catch (budgetError) {
     const limitReached = budgetError?.code === "AI_ASSISTANT_BUDGET_LIMIT_REACHED";
@@ -2647,6 +2649,42 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 
 
  
+// ==========================================
+// ADMIN AI ASSISTANT USAGE & PILOT BUDGET
+// ==========================================
+app.get("/api/v1/admin/finance/assistant-usage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const periodKey = process.env.AI_ASSISTANT_BUDGET_PERIOD_KEY || "pilot-lifetime";
+    const [{ data: budget, error: budgetError }, { data: events, error: eventsError, count }] = await Promise.all([
+      supabase.from("ai_assistant_budget_periods")
+        .select("period_key,limit_usd,settled_usd,reserved_usd,updated_at")
+        .eq("period_key", periodKey)
+        .maybeSingle(),
+      supabase.from("ai_assistant_usage_events")
+        .select("model,action,input_tokens,output_tokens,total_tokens,input_cost_usd,output_cost_usd,total_cost_usd,cost_basis,created_at", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .range(0, 499)
+    ]);
+    if (budgetError || eventsError) throw new Error("Unable to load assistant usage ledger.");
+    return res.json({
+      ok: true,
+      budget: budget ? {
+        period_key: budget.period_key,
+        limit_usd: Number(budget.limit_usd),
+        settled_usd: Number(budget.settled_usd),
+        reserved_usd: Number(budget.reserved_usd),
+        remaining_usd: Math.max(0, Number(budget.limit_usd) - Number(budget.settled_usd) - Number(budget.reserved_usd)),
+        updated_at: budget.updated_at
+      } : null,
+      usage_events: events || [],
+      usage_event_count: count || 0
+    });
+  } catch (error) {
+    console.error("[ADMIN FINANCE] Assistant usage query failed:", error?.message || "unknown error");
+    return res.status(500).json({ ok: false, error: "Unable to load assistant usage report." });
+  }
+});
+
 // ==========================================
 // ADMIN GENERATION USAGE TELEMETRY
 // Only verified cost allocations are counted; unknown costs remain unknown.
