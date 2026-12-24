@@ -12,10 +12,11 @@ const route = server.slice(start, end);
 test("generation route fails closed before any legacy ACE-Step request", () => {
   const readinessGuard = route.indexOf("getMusicProviderReadiness(process.env)");
   const notReadyResponse = route.indexOf('code: "MUSIC_PROVIDER_NOT_READY"');
-  const aceRequest = route.indexOf('aceRequest("/release_task"');
+  const lifecycleCall = route.indexOf("startHeartMuLaGeneration");
   assert.ok(readinessGuard >= 0, "Provider readiness must be checked.");
   assert.ok(notReadyResponse > readinessGuard, "Unavailable provider must return a clear error.");
-  assert.ok(aceRequest > notReadyResponse, "No legacy provider request may run before the guard.");
+  assert.ok(lifecycleCall > notReadyResponse, "Approved lifecycle must run after readiness checks.");
+  assert.ok(!route.includes('aceRequest("/release_task"'), "Legacy ACE-Step generation must not be called.");
 });
 
 test("health endpoint exposes provider readiness without selecting an unapproved provider", () => {
