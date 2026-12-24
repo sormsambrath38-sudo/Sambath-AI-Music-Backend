@@ -82,7 +82,7 @@ test("polls task and downloads audio as a Buffer", async () => {
   assert.equal((await client.getTask("task/1")).status, "succeeded");
   assert.deepEqual(await client.getTaskContent("task/1"), Buffer.from([1, 2, 3]));
   assert.match(calls[0].url, /task%2F1$/);
-  assert.match(calls[1].url, /task%2F1\\/content$/);
+  assert.ok(calls[1].url.endsWith("/v1/tasks/task%2F1/content"));
 });
 
 test("does not leak provider response body on HTTP errors", async () => {
