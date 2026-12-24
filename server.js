@@ -302,7 +302,7 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
 }
 
 
-async function recordAcceptedGenerationTelemetry({ taskId, providerTaskId, userId, requestStartedAt, requestedDurationSeconds }) {
+async function recordAcceptedGenerationTelemetry({ taskId, providerTaskId, userId, requestStartedAt, requestedDurationSeconds, providerAcceptedAt }) {
   if (!supabaseReady || !supabase) return;
   try {
     await persistAcceptedGenerationTelemetry(supabase, {
