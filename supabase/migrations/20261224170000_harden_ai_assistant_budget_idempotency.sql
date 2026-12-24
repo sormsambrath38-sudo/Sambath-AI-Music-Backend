@@ -19,7 +19,7 @@ declare
 begin
   if p_period_key is null
      or length(p_period_key) < 7
-     or p_period_key !~ '^(\\d{4}-\\d{2}|pilot-[a-z0-9-]{3,40})$'
+     or p_period_key !~ '^([0-9]{4}-[0-9]{2}|pilot-[a-z0-9-]{3,40})$'
      or p_user_id is null
      or p_operation_id is null
      or p_limit_usd is null
