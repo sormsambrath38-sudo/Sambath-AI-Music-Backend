@@ -126,3 +126,33 @@ test("returns the local job ID when reusing an accepted provider task", async ()
   assert.equal(result.providerTaskId, "already-accepted");
   assert.deepEqual(f.calls, ["find"]);
 });
+
+test("does not report success when provider accepted but local job is not saved", async () => {
+  const existing = {
+    request_hash: require("../lib/heartmula-generation").generationFingerprint(input),
+    provider: "heartmula",
+    provider_task_id: "provider-task-pending-save",
+    status: "provider_accepted"
+  };
+  const f = fixture({ existing });
+  await assert.rejects(
+    startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client }),
+    error => error.code === "GENERATION_RECOVERY_REQUIRED"
+  );
+  assert.deepEqual(f.calls, ["find"]);
+});
+
+test("does not report success for recovery-required provider tasks", async () => {
+  const existing = {
+    request_hash: require("../lib/heartmula-generation").generationFingerprint(input),
+    provider: "heartmula",
+    provider_task_id: "provider-task-recovery",
+    status: "recovery_required"
+  };
+  const f = fixture({ existing });
+  await assert.rejects(
+    startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client }),
+    error => error.code === "GENERATION_RECOVERY_REQUIRED"
+  );
+  assert.deepEqual(f.calls, ["find"]);
+});
