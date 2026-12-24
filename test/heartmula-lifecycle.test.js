@@ -2,12 +2,12 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startHeartMuLaGeneration, providerErrorIsDefinitive } = require("../lib/heartmula-lifecycle");
+const { startHeartMuLaGeneration, recoverAcceptedHeartMuLaRequest, providerErrorIsDefinitive } = require("../lib/heartmula-lifecycle");
 
 const input = {
   rights_confirmed: true, instrumental: false, vocal: "male", tempo: 72,
   title: "Rainy Night", lyrics: "Verse one\nChorus", mood: "sad",
-  music_style: "Khmer ballad", vocal_language: "km"
+  music_style: "Khmer ballad", song_description: "Soft piano, rain ambience, broken tender male vocal", vocal_language: "km"
 };
 const key = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -29,29 +29,36 @@ function fixture(overrides = {}) {
     async createMusicJob() { calls.push("create-job"); return { task_id: "local-job-1" }; },
     async settleCredits() { calls.push("settle"); },
     async markJobSaved() { calls.push("job-saved"); },
+    async getReservation() { calls.push("get-reservation"); return { user_id:"user-1", credit_type:"generation", provider:"heartmula", status:"reserved" }; },
     ...overrides.store
   };
   const client = {
-    async generateSong() { calls.push("provider-post"); return { task_id: "provider-task-1", status: "pending" }; },
+    async generateSong(args) { calls.push("provider-post"); overrides.generatedArgs=args; return { task_id: "provider-task-1", status: "pending" }; },
     ...overrides.client
   };
   return { calls, store, client };
 }
 
 test("starts once, persists provider task and settles credits after job save", async () => {
-  const f = fixture();
+  const overrides = {};
+  const f = fixture(overrides);
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
+  assert.ok(Number.isFinite(Date.parse(result.providerAcceptedAt)));
+  assert.match(overrides.generatedArgs.style, /Soft piano, rain ambience/);
+  assert.match(overrides.generatedArgs.style, /72 BPM/);
   assert.deepEqual(f.calls, ["find", "reserve", "create-request", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
 });
 
 test("does not resubmit a previously accepted provider task", async () => {
-  const existing = { request_hash: require("../lib/heartmula-generation").generationFingerprint(input), provider: "heartmula", provider_task_id: "already-accepted", status: "provider_accepted" };
+  const existing = { id:"request-1", user_id:"user-1", idempotency_key:key, request_hash: require("../lib/heartmula-generation").generationFingerprint(input), request_payload:input, reservation_id:"reservation-1", credits_amount:5, provider: "heartmula", provider_task_id: "already-accepted", status: "provider_accepted" };
   const f = fixture({ existing });
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.reused, true);
-  assert.equal(f.calls.length, 1);
+  assert.equal(result.jobId, "local-job-1");
+  assert.ok(f.calls.includes("create-job"));
+  assert.ok(!f.calls.includes("provider-post"));
 });
 
 test("rejects reuse of an idempotency key for different content", async () => {
@@ -101,4 +108,47 @@ test("only definite provider 4xx errors are classified as safe rejection", () =>
   assert.equal(providerErrorIsDefinitive({ status: 422 }), true);
   assert.equal(providerErrorIsDefinitive({ status: 503 }), false);
   assert.equal(providerErrorIsDefinitive({ code: "ETIMEDOUT" }), false);
+});
+
+test("recovers a persisted accepted task without calling the provider again", async () => {
+  const { canonicalGenerationInput, generationFingerprint } = require("../lib/heartmula-generation");
+  const payload = canonicalGenerationInput(input);
+  const request = { id:"r1", user_id:"user-1", provider:"heartmula", provider_task_id:"provider-task-1",
+    reservation_id:"reservation-1", request_payload:payload, request_hash:generationFingerprint(payload),
+    idempotency_key:key, status:"recovery_required" };
+  const calls=[];
+  const store={
+    async getReservation(id){calls.push("reservation");return {id,user_id:"user-1",credit_type:"generation",provider:"heartmula",status:"reserved"};},
+    async createMusicJob(args){calls.push("job");assert.equal(args.providerTaskId,"provider-task-1");return {task_id:"local-job-1"};},
+    async settleCredits(){calls.push("settle");},
+    async markJobSaved(){calls.push("saved");}
+  };
+  const result=await recoverAcceptedHeartMuLaRequest({request,store});
+  assert.equal(result.jobId,"local-job-1");
+  assert.deepEqual(calls,["reservation","job","settle","saved"]);
+});
+
+test("refuses recovery when persisted payload fingerprint does not match", async () => {
+  const request={id:"r1",user_id:"user-1",provider:"heartmula",provider_task_id:"pt1",
+    reservation_id:"res1",request_payload:input,request_hash:"0".repeat(64),idempotency_key:key,status:"recovery_required"};
+  const store={async getReservation(){throw new Error("must not reach reservation");},async createMusicJob(){},async settleCredits(){},async markJobSaved(){}};
+  await assert.rejects(recoverAcceptedHeartMuLaRequest({request,store}),e=>e.code==="GENERATION_RECOVERY_FINGERPRINT_MISMATCH");
+});
+
+test("recovery preserves an already progressing job state", async () => {
+  const { canonicalGenerationInput, generationFingerprint } = require("../lib/heartmula-generation");
+  const payload = canonicalGenerationInput(input);
+  const request = { id:"r2", user_id:"user-1", provider:"heartmula", provider_task_id:"provider-task-2",
+    reservation_id:"reservation-2", request_payload:payload, request_hash:generationFingerprint(payload),
+    idempotency_key:key, status:"completed" };
+  const calls=[];
+  const store={
+    async getReservation(){return {user_id:"user-1",credit_type:"generation",provider:"heartmula",status:"settled"};},
+    async createMusicJob(){calls.push("job");return {task_id:"local-job-2"};},
+    async settleCredits(){calls.push("settle");},
+    async markJobSaved(){calls.push("regress-status");}
+  };
+  const result=await recoverAcceptedHeartMuLaRequest({request,store});
+  assert.equal(result.status,"completed");
+  assert.deepEqual(calls,["job"]);
 });

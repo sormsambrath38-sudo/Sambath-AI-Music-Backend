@@ -1,14 +1,15 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("../lib/generation-telemetry");
+const { buildAcceptedTelemetry, buildTerminalTelemetry, persistAcceptedGenerationTelemetry } = require("../lib/generation-telemetry");
 
 test("records accepted provider jobs without guessing cost", () => {
   const row = buildAcceptedTelemetry({
-    taskId: "provider-task-1",
+    taskId: "00000000-0000-4000-8000-000000000099",
+    providerTaskId: "provider-task-1",
     userId: "00000000-0000-4000-8000-000000000001",
-    provider: "ace_step",
-    model: "acestep-v15-turbo",
+    provider: "heartmula",
+    model: "heartmula-v1",
     requestedDurationSeconds: 180,
     inferenceSteps: 8,
     thinking: true,
@@ -16,9 +17,54 @@ test("records accepted provider jobs without guessing cost", () => {
     providerAcceptedAt: "2026-12-22T02:00:04.000Z"
   });
   assert.equal(row.status, "accepted");
+  assert.equal(row.provider_task_id, "provider-task-1");
+  assert.equal(row.requested_duration_seconds, 180);
   assert.equal(row.total_elapsed_seconds, null);
   assert.equal(row.actual_allocated_cost_usd, null);
   assert.equal(row.cost_source, null);
+});
+
+
+test("persists accepted telemetry idempotently by local task ID", async () => {
+  let table = null;
+  let saved = null;
+  let options = null;
+  const fakeSupabase = {
+    from(name) {
+      table = name;
+      return {
+        async upsert(row, opts) { saved = row; options = opts; return { error: null }; }
+      };
+    }
+  };
+  await persistAcceptedGenerationTelemetry(fakeSupabase, {
+    taskId: "00000000-0000-4000-8000-000000000099",
+    providerTaskId: "provider-task-1",
+    userId: "00000000-0000-4000-8000-000000000001",
+    provider: "heartmula",
+    model: "heartmula-v1",
+    requestStartedAt: "2026-12-22T02:00:00.000Z",
+    providerAcceptedAt: "2026-12-22T02:00:04.000Z"
+  });
+  assert.equal(table, "ai_generation_usage_events");
+  assert.equal(saved.task_id, "00000000-0000-4000-8000-000000000099");
+  assert.deepEqual(options, { onConflict: "task_id", ignoreDuplicates: true });
+  assert.equal(saved.actual_allocated_cost_usd, null);
+});
+
+test("surfaces telemetry persistence errors for safe caller handling", async () => {
+  const fakeSupabase = {
+    from() {
+      return { async upsert() { return { error: { message: "table missing" } }; } };
+    }
+  };
+  await assert.rejects(() => persistAcceptedGenerationTelemetry(fakeSupabase, {
+    taskId: "00000000-0000-4000-8000-000000000099",
+    userId: "00000000-0000-4000-8000-000000000001",
+    provider: "heartmula",
+    requestStartedAt: "2026-12-22T02:00:00Z",
+    providerAcceptedAt: "2026-12-22T02:00:04Z"
+  }), /table missing/);
 });
 
 test("calculates backend elapsed time for terminal jobs only", () => {
