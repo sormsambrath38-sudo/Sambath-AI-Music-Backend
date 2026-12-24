@@ -30,9 +30,9 @@ test("requires rights confirmation and vocal-only HeartMuLa requests", () => {
 
 test("canonicalizes generation inputs and produces stable fingerprints", () => {
   const a = canonicalGenerationInput(valid);
-  const b = canonicalGenerationInput({ ...valid, title: " Rainy Night " });
+  const equivalentInput = { ...valid, title: " Rainy Night " };
   assert.equal(a.title, "Rainy Night");
-  assert.equal(generationFingerprint(valid), generationFingerprint(b));
+  assert.equal(generationFingerprint(valid), generationFingerprint(equivalentInput));
   assert.equal(generationFingerprint(valid).length, 64);
 });
 
