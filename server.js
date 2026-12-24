@@ -774,7 +774,27 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
       : code === "RIGHTS_CONFIRMATION_REQUIRED" || code === "HEARTMULA_VOCAL_ONLY" ? 400
       : code === "GENERATION_RECOVERY_REQUIRED" ? 409
       : code === "CREDIT_COST_NOT_CONFIGURED" ? 503 : 502;
-    return res.status(status).json({ ok:false, code, error:error.message || "Could not start HeartMuLa generation.", provider_task_id:error.providerTaskId || null });
+    const safeClientMessage = ({
+      IDEMPOTENCY_KEY_CONFLICT: "This request key was already used for different song details.",
+      INSUFFICIENT_CREDITS: "You do not have enough SAMBATH Credits for this song.",
+      RIGHTS_CONFIRMATION_REQUIRED: "Please confirm that you have the rights to use these lyrics.",
+      HEARTMULA_VOCAL_ONLY: "HeartMuLa currently supports vocal songs only.",
+      GENERATION_RECOVERY_REQUIRED: "Your request may already have reached the music provider. Please check My Songs or contact support before trying again.",
+      CREDIT_COST_NOT_CONFIGURED: "Song generation is temporarily unavailable. Please try again later."
+    })[code];
+    const publicMessage = safeClientMessage || (
+      status === 400 ? "Please check your song details and try again." :
+      status === 409 ? "This song request needs a status check before it can be retried." :
+      status === 402 ? "Your account cannot complete this generation request." :
+      status === 503 ? "Music generation is temporarily unavailable. Please try again later." :
+      "We could not start your song. Please try again later."
+    );
+    return res.status(status).json({
+      ok:false,
+      code,
+      error:publicMessage,
+      provider_task_id:error.providerTaskId || null
+    });
   }
 });
 
