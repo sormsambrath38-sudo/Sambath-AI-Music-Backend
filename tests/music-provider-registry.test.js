@@ -18,7 +18,7 @@ test("HeartMuLa is second priority and remains disabled until adapter and owner-
   const heartmula = ready.providers.find(item => item.id === "heartmula");
   assert.equal(heartmula.priority, 2);
   assert.equal(heartmula.selectable, false);
-  assert.equal(heartmula.status, "awaiting_adapter_and_owner_approved_api_access");
+  assert.equal(heartmula.status, "awaiting_owner_enabled_api_key");
 });
 
 test("ACE-Step remains disabled even when a legacy endpoint is configured", () => {
@@ -37,3 +37,5 @@ test("no generation provider is silently selected by environment defaults", () =
   assert.equal(ready.selected_provider, null);
   assert.ok(ready.providers.every(item => item.selectable === false));
 });
+
+test("HeartMuLa is selectable only after explicit enablement and a secret key are configured", () => { const ready=getMusicProviderReadiness({HEARTMULA_ENABLED:"true",HEARTMULA_API_KEY:"mula_configured_secret"}); assert.equal(ready.selected_provider,"heartmula"); assert.equal(ready.generation_available,true); assert.equal(ready.providers.find(x=>x.id==="heartmula").selectable,true); });

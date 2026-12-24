@@ -48,7 +48,8 @@ test("starts a vocal task with an idempotency key", async () => {
     idempotencyKey: "sambath-user-job-123",
     title: "Rainy Night",
     style: "Khmer emotional ballad",
-    lyrics: "Verse one"
+    lyrics: "Verse one",
+    duration: 120
   });
   assert.equal(result.task_id, "task-123");
   assert.equal(called.url, "https://api.heartmula.com/v1/generate");
@@ -57,7 +58,8 @@ test("starts a vocal task with an idempotency key", async () => {
     model: "heartmula-v1",
     style: "Khmer emotional ballad",
     lyrics: "Verse one",
-    title: "Rainy Night"
+    title: "Rainy Night",
+    duration: 120
   });
 });
 
@@ -80,7 +82,7 @@ test("polls task and downloads audio as a Buffer", async () => {
   assert.equal((await client.getTask("task/1")).status, "succeeded");
   assert.deepEqual(await client.getTaskContent("task/1"), Buffer.from([1, 2, 3]));
   assert.match(calls[0].url, /task%2F1$/);
-  assert.match(calls[1].url, /task%2F1\/content\?format=mp3$/);
+  assert.ok(calls[1].url.endsWith("/v1/tasks/task%2F1/content"));
 });
 
 test("does not leak provider response body on HTTP errors", async () => {

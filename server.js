@@ -4,6 +4,11 @@ const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
+const { createHeartMuLaClient } = require("./lib/heartmula-client");
+const { createHeartMuLaSupabaseStore } = require("./lib/heartmula-supabase-store");
+const { startHeartMuLaGeneration } = require("./lib/heartmula-lifecycle");
+const { normalizeHeartMuLaTask } = require("./lib/heartmula-generation");
+const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 
 const app = express();
@@ -715,225 +720,61 @@ app.get("/api/v1/music/ace-health", async (req, res) => {
 // Generate music - login required
 app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
   try {
-    const providerReadiness = getMusicProviderReadiness(process.env);
-    if (!providerReadiness.generation_available || !providerReadiness.selected_provider) {
-      return res.status(503).json({
-        ok: false,
-        code: "MUSIC_PROVIDER_NOT_READY",
-        error: "No approved music generation provider is currently available."
-      });
+    const readiness = getMusicProviderReadiness(process.env);
+    if (!readiness.generation_available || readiness.selected_provider !== "heartmula") {
+      return res.status(503).json({ ok:false, code:"MUSIC_PROVIDER_NOT_READY", error:"HeartMuLa is not enabled. Configure its API key and explicit owner enablement first." });
+    }
+    if (!supabaseReady || !supabase) return res.status(503).json({ ok:false, code:"SUPABASE_NOT_READY", error:"Credit Wallet storage is not ready." });
+    if (req.body?.provider && req.body.provider !== "heartmula") {
+      return res.status(400).json({ ok:false, code:"UNSUPPORTED_PROVIDER", error:"Only the explicitly selected HeartMuLa provider is available in this pilot." });
+    }
+    const idempotencyKey = req.get("Idempotency-Key");
+    if (!idempotencyKey) return res.status(400).json({ ok:false, code:"IDEMPOTENCY_KEY_REQUIRED", error:"Idempotency-Key is required." });
+
+    const { data: costRule, error: costError } = await supabase.from("credit_cost_rules")
+      .select("credits_per_unit,is_enabled").eq("credit_type","generation").maybeSingle();
+    if (costError) throw costError;
+    if (!costRule || !costRule.is_enabled || !Number.isSafeInteger(Number(costRule.credits_per_unit)) || Number(costRule.credits_per_unit)<1) {
+      return res.status(503).json({ ok:false, code:"CREDIT_COST_NOT_CONFIGURED", error:"Song generation is paused until the owner configures the SAMBATH Credit cost." });
     }
 
-    const {
-  title = "",
-  lyrics = "",
-  song_description = "",
-  vocal: rawVocal = "male",
-  mood = "emotional",
-  music_style = "Khmer Emotional Pop",
-  tempo = 65,
-  instrumental = false
-} = req.body || {};
-const vocal = String(rawVocal).trim().toLowerCase();
-
-    if (typeof title !== "string" || !title.trim()) {
-      return res.status(400).json({
-        ok: false,
-        error: "title is required"
-      });
-    }
-     if (typeof instrumental !== "boolean") {
-      return res.status(400).json({
-        ok: false,
-        error: "instrumental must be true or false"
-      });
-    }
-
-    if (
-      typeof lyrics !== "string" ||
-      (!lyrics.trim() && !instrumental)
-    ) {
-      return res.status(400).json({
-        ok: false,
-        error: "lyrics is required for vocal songs"
-      });
-    }
-    
-    const bpm = Number(tempo);
-    
-if (
-  !Number.isFinite(bpm) ||
-  !Number.isInteger(bpm) ||
-  bpm < 40 ||
-  bpm > 240
-) {
-  return res.status(400).json({
-    ok: false,
-    error: "tempo must be a whole number between 40 and 240"
-  });
-}
-    if (!["male", "female", "duet"].includes(vocal)) {
-  return res.status(400).json({
-    ok: false,
-    error: "vocal must be male, female, or duet"
-  });
-}
-
-if (typeof mood !== "string" || !mood.trim()) {
-  return res.status(400).json({
-    ok: false,
-    error: "mood must be a non-empty string"
-  });
-}
-
-if (typeof music_style !== "string" || !music_style.trim()) {
-  return res.status(400).json({
-    ok: false,
-    error: "music_style must be a non-empty string"
-  });
-}
-
-    const vocalDescription = {
-      male: "solo male lead vocal",
-      female: "solo female lead vocal",
-      duet: "male and female duet vocals"
-    }[vocal] || "solo male lead vocal";
-    
-    if (typeof song_description !== "string") {
-  return res.status(400).json({
-    ok: false,
-    error: "song_description must be a string"
-  });
-}
-    const prompt = [
-  music_style.trim(),
-  song_description.trim(),
-  `${mood.trim()} emotional mood`,
-  vocalDescription,
-  "Khmer music",
-  "clear singing voice",
-  `Tempo ${bpm} BPM`
-].filter(Boolean).join(", ");
-
-    const payload = {
-      prompt,
-      lyrics: instrumental ? "" : lyrics,
-      vocal_language: "unknown",
-      thinking: true,
-      use_format: true,
-      inference_steps: 8,
-      audio_duration: 180,
-      bpm,
-      model: "acestep-v15-turbo"
-    };
-
-    const requestStartedAt = new Date();
-    const result = await aceRequest("/release_task", {
-      method: "POST",
-      body: JSON.stringify(payload)
+    const client = createHeartMuLaClient({
+      apiKey: process.env.HEARTMULA_API_KEY,
+      baseUrl: process.env.HEARTMULA_API_BASE_URL || undefined,
+      timeoutMs: Number(process.env.HEARTMULA_API_TIMEOUT_MS) || 30000
     });
-
-    const task = result.data || {};
-
-    if (!task.task_id) {
-      throw new Error("ACE-Step did not return a task ID");
+    const account = await client.getAccount();
+    const accountData = account?.data || account;
+    if (accountData?.api_available !== true) {
+      return res.status(402).json({ ok:false, code:"HEARTMULA_API_NOT_AVAILABLE", error:"The HeartMuLa API account is not currently enabled for generation. Check its plan and API credits." });
     }
-    const providerAcceptedAt = new Date();
-
-    // ==========================================
-    // CREATE MUSIC JOB + METADATA + ORIGINAL V1
-    // SINGLE DATABASE TRANSACTION
-    // ==========================================
-
-    const { data: createResult, error: createError } =
-      await supabase.rpc(
-        "create_music_job_with_metadata",
-        {
-          p_task_id: task.task_id,
-          p_user_id: req.user.id,
-          p_title: title.trim(),
-          p_lyrics: instrumental ? "" : lyrics,
-          p_song_description: song_description.trim(),
-          p_vocal: vocal,
-          p_mood: mood.trim(),
-          p_music_style: music_style.trim(),
-          p_tempo: bpm,
-          p_instrumental: instrumental
-        }
-      );
-
-    if (createError) {
-      console.error(
-        "[MUSIC JOB TRANSACTION] Save failed:",
-        createError.message,
-        "Task:",
-        task.task_id
-      );
-
-      return res.status(500).json({
-        ok: false,
-        error: "MUSIC_JOB_DATABASE_SAVE_FAILED",
-        job_id: task.task_id,
-        message: "Music task was created by the provider, but database saving failed. Please do not generate again."
-      });
-    }
-
-    if (!createResult || createResult.ok !== true) {
-      console.error(
-        "[MUSIC JOB TRANSACTION] Save was not confirmed:",
-        task.task_id
-      );
-
-      return res.status(500).json({
-        ok: false,
-        error: "MUSIC_JOB_DATABASE_SAVE_NOT_CONFIRMED",
-        job_id: task.task_id,
-        message: "Database did not confirm saving. Please do not generate again."
-      });
-    }
-
-    try {
-      const telemetry = buildAcceptedTelemetry({
-        taskId: task.task_id,
-        userId: req.user.id,
-        provider: "ace_step",
-        model: payload.model,
-        requestedDurationSeconds: payload.audio_duration,
-        inferenceSteps: payload.inference_steps,
-        thinking: payload.thinking,
-        requestStartedAt,
-        providerAcceptedAt
-      });
-      const { error: telemetryError } = await supabase
-        .from("ai_generation_usage_events")
-        .upsert(telemetry, { onConflict: "task_id", ignoreDuplicates: true });
-      if (telemetryError) throw telemetryError;
-    } catch (telemetryError) {
-      // Telemetry must never turn a successfully saved music job into a failed request.
-      console.error("[GENERATION TELEMETRY ACCEPTED]", telemetryError.message);
-    }
-
-    console.log(
-      "[MUSIC JOB TRANSACTION] Job + Metadata + Original Version 1 saved:",
-      task.task_id
-    );
+    const store = createHeartMuLaSupabaseStore(supabase);
+    const result = await startHeartMuLaGeneration({
+      userId: req.user.id,
+      idempotencyKey,
+      input: req.body || {},
+      client,
+      store
+    });
 
     return res.status(202).json({
-      ok: true,
-      job_id: task.task_id,
-      status: "queued",
-      title: title.trim(),
-      metadata_saved: true,
-      version_number: 1
+      ok:true,
+      provider:"heartmula",
+      job_id:result.jobId || null,
+      provider_task_id:result.providerTaskId || result.request?.provider_task_id || null,
+      status:result.status || result.request?.status || "queued",
+      reused:Boolean(result.reused),
+      credits:result.credits || result.request?.credits_amount || Number(costRule.credits_per_unit)
     });
-
   } catch (error) {
-    console.error("[MUSIC GENERATE ERROR]", error);
-
-    return res.status(502).json({
-      ok: false,
-      error: error.message
-    });
+    console.error("[HEARTMULA GENERATE]", error.code || error.message);
+    const code = error.code || "HEARTMULA_GENERATION_FAILED";
+    const status = code === "IDEMPOTENCY_KEY_CONFLICT" ? 409
+      : code === "INSUFFICIENT_CREDITS" ? 402
+      : code === "RIGHTS_CONFIRMATION_REQUIRED" || code === "HEARTMULA_VOCAL_ONLY" ? 400
+      : code === "GENERATION_RECOVERY_REQUIRED" ? 409
+      : code === "CREDIT_COST_NOT_CONFIGURED" ? 503 : 502;
+    return res.status(status).json({ ok:false, code, error:error.message || "Could not start HeartMuLa generation.", provider_task_id:error.providerTaskId || null });
   }
 });
 
@@ -997,6 +838,48 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         audio_url: `/api/v1/music/jobs/${encodeURIComponent(
           savedJob.task_id
         )}/audio`
+      });
+    }
+
+    // Provider-aware HeartMuLa polling. Existing ACE-Step jobs keep their legacy read path.
+    const providerStore = createHeartMuLaSupabaseStore(supabase);
+    const providerTask = await providerStore.findProviderTask(savedJob.task_id);
+    if (providerTask?.provider === "heartmula") {
+      if (!String(process.env.HEARTMULA_API_KEY || "").trim()) {
+        return res.status(503).json({ ok:false, code:"HEARTMULA_API_KEY_MISSING", error:"HeartMuLa API key is not configured on the backend." });
+      }
+      const client = createHeartMuLaClient({
+        apiKey:process.env.HEARTMULA_API_KEY,
+        baseUrl:process.env.HEARTMULA_API_BASE_URL || undefined,
+        timeoutMs:Number(process.env.HEARTMULA_API_TIMEOUT_MS)||30000
+      });
+      const payload = await client.getTask(providerTask.provider_task_id);
+      const taskState = normalizeHeartMuLaTask(payload);
+      let status = taskState.status;
+      let savedAudio = null;
+
+      if (status === "completed") {
+        const audio = validateHeartMuLaMp3(await client.getTaskContent(providerTask.provider_task_id));
+        savedAudio = await providerStore.saveMp3(savedJob.task_id,userId,audio.buffer);
+        await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"audio_saved",error_code:null});
+        await providerStore.updateJobStatus(savedJob.task_id,userId,"completed");
+        await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"completed",completed_at:new Date().toISOString(),error_code:null});
+        await finalizeGenerationTelemetry(savedJob.task_id,"completed");
+      } else if (status === "failed") {
+        const reservation = providerTask.reservation_id ? await providerStore.getReservation(providerTask.reservation_id) : null;
+        if (reservation?.status === "settled") await providerStore.refundCredits(reservation.id);
+        else if (reservation?.status === "reserved") await providerStore.releaseCredits(reservation.id);
+        await providerStore.updateJobStatus(savedJob.task_id,userId,"failed");
+        await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"failed",error_code:"HEARTMULA_TASK_FAILED",completed_at:new Date().toISOString()});
+        await finalizeGenerationTelemetry(savedJob.task_id,"failed");
+      } else {
+        await providerStore.updateJobStatus(savedJob.task_id,userId,status);
+        await providerStore.updateRequestByProviderTask(providerTask.provider_task_id,{status:"processing",error_code:null,last_checked_at:new Date().toISOString()});
+      }
+
+      return res.json({
+        ok:true,job_id:savedJob.task_id,title:savedJob.title,status,
+        audio_url:savedAudio ? `/api/v1/music/jobs/${encodeURIComponent(savedJob.task_id)}/audio` : null
       });
     }
 

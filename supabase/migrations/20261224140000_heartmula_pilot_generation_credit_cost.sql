@@ -1,0 +1,6 @@
+-- Draft placeholder only. The current credit_cost_rules table is keyed only by credit_type,
+-- not by provider. Setting generation=10 here would change the shared generation price
+-- for every provider, not HeartMuLa alone. That would exceed the owner's approval scope.
+-- Do NOT apply a global price update. A provider-scoped pricing design and matching
+-- reserve_user_credits RPC migration must be reviewed before enabling the HeartMuLa pilot.
+-- The approved target remains 10 SAMBATH Credits per HeartMuLa song, but is not active yet.
