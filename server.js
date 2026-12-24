@@ -2479,7 +2479,28 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
       console.error("[AI ASSISTANT] Provider returned HTTP", response.status);
-      return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR", error: "The assistant could not complete this request." });
+      // A provider 4xx response is a definitive rejection: release the reserved
+      // pilot budget. A 5xx may be ambiguous, so retain it for reconciliation.
+      if (response.status >= 400 && response.status < 500) {
+        try {
+          await releaseAssistantBudget(supabase, reservation);
+          reservationSettled = true;
+        } catch (releaseError) {
+          console.error("[AI ASSISTANT] Definitive rejection but budget release failed; reconciliation required.");
+          return res.status(502).json({
+            ok: false,
+            code: "AI_ASSISTANT_BUDGET_RELEASE_PENDING",
+            usage_pending: true,
+            error: "The assistant could not complete this request; its budget reservation needs reconciliation."
+          });
+        }
+      }
+      return res.status(502).json({
+        ok: false,
+        code: "AI_ASSISTANT_PROVIDER_ERROR",
+        usage_pending: !reservationSettled,
+        error: "The assistant could not complete this request."
+      });
     }
     const answer = extractAssistantAnswer(payload);
     if (!answer) {
