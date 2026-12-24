@@ -26,3 +26,17 @@ This module provides pure, deterministic calculations for server-side automation
 6. Recompute dashboard totals from persisted events; no manual calculation action is needed.
 
 Run tests with `npm test`. Tests use no network and incur no charges.
+
+## Backend environment variables for the OpenAI pilot
+
+Configure these only after the migration is reviewed and applied by the owner:
+
+- `AI_ASSISTANT_INPUT_USD_PER_MILLION`: exact current model input token price.
+- `AI_ASSISTANT_OUTPUT_USD_PER_MILLION`: exact current model output token price.
+- `AI_ASSISTANT_BUDGET_LIMIT_USD`: set to `5` for the approved pilot cap.
+- `AI_ASSISTANT_MAX_RESERVATION_USD`: conservative per-request reservation, default `0.02`.
+- `AI_ASSISTANT_BUDGET_PERIOD_KEY`: stable pilot identifier, default `pilot-lifetime`; do not rotate it to reset the cap.
+
+The assistant endpoint now reserves budget before contacting OpenAI, requires configured token prices, settles from returned usage metadata, and releases reservations on provider errors. If the provider succeeds but usage metadata or settlement is unavailable, the reservation is intentionally retained and the response is marked `usage_pending`; this avoids falsely releasing potentially spent funds. Admin reporting is available from `GET /api/v1/admin/finance/assistant-usage`.
+
+Important: the database migration must be applied before the endpoint can operate. Configure the token rates for the exact model and billing tier verified in the OpenAI Platform. The provider's own spend limit is a second layer and may not enforce instantaneously. The atomic database reservation guard is the application-side control, but any unknown or missing usage metadata still needs reconciliation before the pilot is treated as fully accounted for.
