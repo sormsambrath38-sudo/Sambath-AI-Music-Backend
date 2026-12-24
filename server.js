@@ -2628,19 +2628,16 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     }
     return res.json({ ok: true, answer, usage_recorded: true });
   } catch (error) {
-    if (!reservationSettled) {
-      try {
-        await releaseAssistantBudget(supabase, reservation);
-      } catch (_) {
-        console.error("[AI ASSISTANT] Failed to release reservation after provider error.");
-      }
-    }
+    // A network failure or timeout is ambiguous: the provider may have accepted
+    // and billed the request before the connection failed. Retain the reservation
+    // for admin reconciliation rather than releasing budget that may already be spent.
     const timedOut = error?.name === "AbortError";
-    console.error("[AI ASSISTANT] Request failed:", timedOut ? "timeout" : (error?.message || "unknown error"));
+    console.error("[AI ASSISTANT] Request outcome unknown; budget reservation retained for reconciliation:", timedOut ? "timeout" : (error?.message || "unknown error"));
     return res.status(timedOut ? 504 : 502).json({
       ok: false,
-      code: timedOut ? "AI_ASSISTANT_TIMEOUT" : "AI_ASSISTANT_UNAVAILABLE",
-      error: timedOut ? "The assistant took too long to respond." : "The assistant is temporarily unavailable."
+      code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN",
+      usage_pending: true,
+      error: timedOut ? "The assistant request timed out; its usage is being held for reconciliation." : "The assistant request outcome is uncertain; its usage is being held for reconciliation."
     });
   } finally {
     clearTimeout(timeout);
