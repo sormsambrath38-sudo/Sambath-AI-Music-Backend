@@ -40,7 +40,8 @@ function fixture(overrides = {}) {
 }
 
 test("starts once, persists provider task and settles credits after job save", async () => {
-  const f = fixture();
+  const overrides = {};
+  const f = fixture(overrides);
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
@@ -129,7 +130,7 @@ test("recovers a persisted accepted task without calling the provider again", as
 test("refuses recovery when persisted payload fingerprint does not match", async () => {
   const request={id:"r1",user_id:"user-1",provider:"heartmula",provider_task_id:"pt1",
     reservation_id:"res1",request_payload:input,request_hash:"0".repeat(64),idempotency_key:key,status:"recovery_required"};
-  const store={async getReservation(){throw new Error("must not reach reservation");}};
+  const store={async getReservation(){throw new Error("must not reach reservation");},async createMusicJob(){},async settleCredits(){},async markJobSaved(){}};
   await assert.rejects(recoverAcceptedHeartMuLaRequest({request,store}),e=>e.code==="GENERATION_RECOVERY_FINGERPRINT_MISMATCH");
 });
 
