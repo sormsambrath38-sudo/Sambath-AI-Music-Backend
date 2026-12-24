@@ -51,7 +51,9 @@ test("does not resubmit a previously accepted provider task", async () => {
   const f = fixture({ existing });
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.reused, true);
-  assert.equal(f.calls.length, 1);
+  assert.equal(result.jobId, "local-job-1");
+  assert.ok(f.calls.includes("create-job"));
+  assert.ok(!f.calls.includes("provider-post"));
 });
 
 test("rejects reuse of an idempotency key for different content", async () => {
