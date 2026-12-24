@@ -1605,7 +1605,8 @@ app.get("/api/v1/music/jobs/:id/audio", requireAuth, async (req, res) => {
 
     return res.status(502).json({
       ok: false,
-      error: error.message
+      code: "AUDIO_DOWNLOAD_FAILED",
+      error: "Could not download saved audio."
     });
   }
 });
