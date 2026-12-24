@@ -1,0 +1,53 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  canonicalGenerationInput,
+  generationFingerprint,
+  idempotencyKey,
+  normalizeHeartMuLaAcceptance,
+  normalizeHeartMuLaTask
+} = require("../lib/heartmula-generation");
+
+const valid = {
+  title: "Rainy Night",
+  lyrics: "Khmer lyrics here",
+  song_description: "Sad piano ballad",
+  vocal: "male",
+  mood: "sad",
+  music_style: "Khmer emotional ballad",
+  tempo: 68,
+  duration_seconds: 180,
+  instrumental: false,
+  rights_confirmed: true
+};
+
+test("requires rights confirmation and vocal-only HeartMuLa requests", () => {
+  assert.throws(() => canonicalGenerationInput({ ...valid, rights_confirmed: false }), /Rights confirmation/);
+  assert.throws(() => canonicalGenerationInput({ ...valid, instrumental: true }), /vocal generation only/);
+});
+
+test("canonicalizes generation inputs and produces stable fingerprints", () => {
+  const a = canonicalGenerationInput(valid);
+  const b = canonicalGenerationInput({ ...valid, title: " Rainy Night " });
+  assert.equal(a.title, "Rainy Night");
+  assert.equal(generationFingerprint(valid), generationFingerprint(b));
+  assert.equal(generationFingerprint(valid).length, 64);
+});
+
+test("requires UUID idempotency keys because the persisted request schema is UUID", () => {
+  assert.equal(idempotencyKey("123e4567-e89b-42d3-a456-426614174000"), "123e4567-e89b-42d3-a456-426614174000");
+  assert.throws(() => idempotencyKey("sambath-random-key"), /must be a UUID/);
+});
+
+test("normalizes documented HeartMuLa task states", () => {
+  assert.deepEqual(normalizeHeartMuLaAcceptance({ task_id: "provider-task-123", status: "pending" }), {
+    providerTaskId: "provider-task-123", status: "queued"
+  });
+  assert.equal(normalizeHeartMuLaTask({ status: "running" }).status, "processing");
+  assert.equal(normalizeHeartMuLaTask({ status: "streaming" }).status, "processing");
+  assert.equal(normalizeHeartMuLaTask({ status: "succeeded" }).status, "completed");
+  assert.equal(normalizeHeartMuLaTask({ status: "failed" }).status, "failed");
+  assert.throws(() => normalizeHeartMuLaTask({ status: "mystery" }), /unmapped/);
+});
