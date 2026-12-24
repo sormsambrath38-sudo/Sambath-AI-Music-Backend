@@ -832,29 +832,31 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
-    // 3. If audio already exists, return its download route
+    // 3. Verify the Storage object before reporting the song as completed.
     if (existingAsset) {
-      console.log("[MP3 DIAG] Existing saved audio found:", {
-        taskId: savedJob.task_id,
-        fileSize: existingAsset.file_size
-      });
+      const objectPath = String(existingAsset.object_path || "");
+      const folder = objectPath.includes("/") ? objectPath.slice(0, objectPath.lastIndexOf("/")) : "";
+      const objectName = objectPath.includes("/") ? objectPath.slice(objectPath.lastIndexOf("/") + 1) : objectPath;
+      const { data: storedObjects, error: storageListError } = await supabase.storage
+        .from(existingAsset.bucket_name)
+        .list(folder, { search: objectName, limit: 100 });
 
-      await supabase
-        .from("music_jobs")
-        .update({ status: "completed" })
-        .eq("task_id", savedJob.task_id)
-        .eq("user_id", userId);
-      await finalizeGenerationTelemetry(savedJob.task_id, "completed");
+      if (storageListError) {
+        console.error("[MP3 DIAG] Storage existence check failed:", storageListError.message);
+        return res.status(502).json({ ok: false, code: "AUDIO_STORAGE_CHECK_FAILED", error: "Could not verify saved audio." });
+      }
 
-      return res.json({
-        ok: true,
-        job_id: savedJob.task_id,
-        title: savedJob.title,
-        status: "completed",
-        audio_url: `/api/v1/music/jobs/${encodeURIComponent(
-          savedJob.task_id
-        )}/audio`
-      });
+      const objectExists = Array.isArray(storedObjects) && storedObjects.some(item => item.name === objectName);
+      if (objectExists) {
+        console.log("[MP3 DIAG] Existing saved audio verified:", { taskId: savedJob.task_id, fileSize: existingAsset.file_size });
+        await supabase.from("music_jobs").update({ status: "completed" }).eq("task_id", savedJob.task_id).eq("user_id", userId);
+        await finalizeGenerationTelemetry(savedJob.task_id, "completed");
+        return res.json({
+          ok: true, job_id: savedJob.task_id, title: savedJob.title, status: "completed",
+          audio_url: `/api/v1/music/jobs/${encodeURIComponent(savedJob.task_id)}/audio`
+        });
+      }
+      console.warn("[MP3 DIAG] Asset metadata exists but Storage object is missing; attempting provider recovery:", { taskId: savedJob.task_id });
     }
 
     // Provider-aware HeartMuLa polling. Existing ACE-Step jobs keep their legacy read path.
