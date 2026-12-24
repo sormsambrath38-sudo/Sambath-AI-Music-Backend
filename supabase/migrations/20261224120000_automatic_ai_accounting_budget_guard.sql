@@ -81,8 +81,9 @@ declare
   v_period public.ai_assistant_budget_periods%rowtype;
   v_existing public.ai_assistant_budget_reservations%rowtype;
 begin
-  if p_period_key is null or length(p_period_key) < 7 or p_period_key !~ '^(\d{4}-\d{2}|pilot-[a-z0-9-]{3,40})
+  if p_period_key is null or length(p_period_key) < 7 or p_period_key !~ '^(\d{4}-\d{2}|pilot-[a-z0-9-]{3,40})$'
      or p_user_id is null or p_operation_id is null
+     or p_limit_usd is null or p_reserve_usd is null
      or p_limit_usd <= 0 or p_reserve_usd <= 0 or p_reserve_usd > p_limit_usd then
     raise exception 'Invalid assistant budget reservation parameters';
   end if;
