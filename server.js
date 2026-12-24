@@ -2,7 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
-const { buildAcceptedTelemetry, buildTerminalTelemetry, persistAcceptedGenerationTelemetry } = require("./lib/generation-telemetry");
+const { buildTerminalTelemetry, persistAcceptedGenerationTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
 const { createHeartMuLaClient } = require("./lib/heartmula-client");
 const { createHeartMuLaSupabaseStore } = require("./lib/heartmula-supabase-store");
@@ -313,7 +313,7 @@ async function recordAcceptedGenerationTelemetry({ taskId, providerTaskId, userI
       model: "heartmula-v1",
       requestedDurationSeconds,
       requestStartedAt,
-      providerAcceptedAt: new Date()
+      providerAcceptedAt
     });
   } catch (error) {
     // Telemetry must never turn a provider-accepted song into a failed generation response.
@@ -812,7 +812,8 @@ app.post("/api/v1/music/generate", requireAuth, async (req, res) => {
         providerTaskId: result.providerTaskId,
         userId: req.user.id,
         requestStartedAt,
-        requestedDurationSeconds: req.body?.duration_seconds
+        requestedDurationSeconds: req.body?.duration_seconds,
+        providerAcceptedAt: result.providerAcceptedAt || new Date()
       });
     }
 
