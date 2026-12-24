@@ -7,7 +7,7 @@ const { startHeartMuLaGeneration, recoverAcceptedHeartMuLaRequest, providerError
 const input = {
   rights_confirmed: true, instrumental: false, vocal: "male", tempo: 72,
   title: "Rainy Night", lyrics: "Verse one\nChorus", mood: "sad",
-  music_style: "Khmer ballad", vocal_language: "km"
+  music_style: "Khmer ballad", song_description: "Soft piano, rain ambience, broken tender male vocal", vocal_language: "km"
 };
 const key = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -33,7 +33,7 @@ function fixture(overrides = {}) {
     ...overrides.store
   };
   const client = {
-    async generateSong() { calls.push("provider-post"); return { task_id: "provider-task-1", status: "pending" }; },
+    async generateSong(args) { calls.push("provider-post"); overrides.generatedArgs=args; return { task_id: "provider-task-1", status: "pending" }; },
     ...overrides.client
   };
   return { calls, store, client };
@@ -44,6 +44,8 @@ test("starts once, persists provider task and settles credits after job save", a
   const result = await startHeartMuLaGeneration({ userId: "user-1", idempotencyKey: key, input, store: f.store, client: f.client });
   assert.equal(result.jobId, "local-job-1");
   assert.equal(result.providerTaskId, "provider-task-1");
+  assert.match(overrides.generatedArgs.style, /Soft piano, rain ambience/);
+  assert.match(overrides.generatedArgs.style, /72 BPM/);
   assert.deepEqual(f.calls, ["find", "reserve", "create-request", "submitting", "provider-post", "accepted", "create-job", "settle", "job-saved"]);
 });
 
@@ -129,4 +131,22 @@ test("refuses recovery when persisted payload fingerprint does not match", async
     reservation_id:"res1",request_payload:input,request_hash:"0".repeat(64),idempotency_key:key,status:"recovery_required"};
   const store={async getReservation(){throw new Error("must not reach reservation");}};
   await assert.rejects(recoverAcceptedHeartMuLaRequest({request,store}),e=>e.code==="GENERATION_RECOVERY_FINGERPRINT_MISMATCH");
+});
+
+test("recovery preserves an already progressing job state", async () => {
+  const { canonicalGenerationInput, generationFingerprint } = require("../lib/heartmula-generation");
+  const payload = canonicalGenerationInput(input);
+  const request = { id:"r2", user_id:"user-1", provider:"heartmula", provider_task_id:"provider-task-2",
+    reservation_id:"reservation-2", request_payload:payload, request_hash:generationFingerprint(payload),
+    idempotency_key:key, status:"completed" };
+  const calls=[];
+  const store={
+    async getReservation(){return {user_id:"user-1",credit_type:"generation",provider:"heartmula",status:"settled"};},
+    async createMusicJob(){calls.push("job");return {task_id:"local-job-2"};},
+    async settleCredits(){calls.push("settle");},
+    async markJobSaved(){calls.push("regress-status");}
+  };
+  const result=await recoverAcceptedHeartMuLaRequest({request,store});
+  assert.equal(result.status,"completed");
+  assert.deepEqual(calls,["job"]);
 });
