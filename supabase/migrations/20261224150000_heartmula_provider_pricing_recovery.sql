@@ -28,6 +28,10 @@ on conflict(provider,credit_type) do nothing;
 comment on table public.provider_credit_cost_rules is
   'Provider-specific SAMBATH Credit prices. HeartMuLa pilot target is 10 Credits/song and remains disabled by default.';
 
+-- Pricing configuration is backend-only; never expose it to browser roles.
+alter table public.provider_credit_cost_rules enable row level security;
+revoke all on table public.provider_credit_cost_rules from public, anon, authenticated;
+
 create or replace function public.reserve_provider_user_credits(
   p_user_id uuid,
   p_credit_type text,
@@ -51,7 +55,9 @@ declare
   v_reservation public.credit_reservations%rowtype;
 begin
   if p_user_id is null
+     or p_credit_type is null
      or p_credit_type not in ('generation','download','song_doctor')
+     or p_provider is null
      or p_provider not in ('heartmula','suno','ace_step')
      or length(coalesce(p_idempotency_key,'')) not between 1 and 128 then
     return jsonb_build_object('ok',false,'code','INVALID_RESERVATION_INPUT');
