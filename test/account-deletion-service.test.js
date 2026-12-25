@@ -91,6 +91,30 @@ test("blocks accounts referenced by admin financial entries", async () => {
   assert.equal(calls.deletedUser.length, 0);
 });
 
+test("blocks deletion when the user owns Community comments", async () => {
+  const { supabase, calls } = makeSupabase({ restrictedTable: "community_comments" });
+  const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" });
+  assert.equal(result.code, "COMMUNITY_COMMENTS_REQUIRE_REVIEW");
+  assert.equal(calls.deletedUser.length, 0);
+  assert.equal(calls.listed.length, 0);
+});
+
+test("blocks deletion when the user owns Community posts", async () => {
+  const { supabase, calls } = makeSupabase({ restrictedTable: "community_posts" });
+  const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" });
+  assert.equal(result.code, "COMMUNITY_POSTS_REQUIRE_REVIEW");
+  assert.equal(calls.deletedUser.length, 0);
+  assert.equal(calls.listed.length, 0);
+});
+
+test("blocks deletion when the user owns song artwork with an unverified Storage lifecycle", async () => {
+  const { supabase, calls } = makeSupabase({ restrictedTable: "song_artworks" });
+  const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" });
+  assert.equal(result.code, "SONG_ARTWORKS_REQUIRE_REVIEW");
+  assert.equal(calls.deletedUser.length, 0);
+  assert.equal(calls.listed.length, 0);
+});
+
 test("removes known storage objects before deleting the Auth user", async () => {
   const { supabase, calls } = makeSupabase();
   const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" });
