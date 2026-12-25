@@ -23,3 +23,29 @@ Before mounting a route or enabling this flow, separately verify:
 
 ## Tests
 Run `npm test`. Tests use Node's built-in test runner and mocked Supabase methods; they do not connect to Supabase or call a paid provider.
+
+## Read-only Supabase Phase 3 findings (2026-12-25)
+
+Project inspected: `ogmbgoqukzingsmeuwjb`. No SQL writes or policy changes were made.
+
+### Storage inventory and policies
+- Verified buckets: `account-media` (public) and `music-audio` (private).
+- Inventory at audit time: 5 objects in `account-media`, 7 in `music-audio`.
+- `account-media` has public SELECT plus authenticated owner-scoped INSERT, UPDATE, and DELETE policies based on the first folder segment matching `auth.uid()`.
+- No Storage object policies were returned for `music-audio`; current access is expected to be server/service-role mediated. Verify this against the actual deployed access paths before rollout.
+- Existing object paths show user-ID-prefixed folders in both buckets, plus a top-level `community` folder in `music-audio`. The deletion service must not delete that shared folder.
+
+### Database RLS
+- All 28 inspected public tables have RLS enabled.
+- The policy query returned 8 policies across `credit_ledger`, `music_jobs`, `payment_transactions`, `profiles`, `subscription_plans`, `user_credit_wallets`, and `user_subscriptions`.
+- Supabase Security Advisor reported 21 public tables with RLS enabled but no policies. This may be intentional for service-role-only tables, but must be checked against table grants and every client access path. Do not add broad authenticated policies just to silence the warning.
+
+### Security Advisor findings
+- `public.is_admin()` is SECURITY DEFINER and executable by the authenticated role; review whether direct RPC execution is necessary. Do not change it until its full call graph and intended access are verified.
+- Leaked-password protection is disabled; owner should review enabling it in Supabase Auth settings.
+- These are audit findings only; no settings, grants, policies, or functions were changed.
+
+### Foreign-key deletion blockers
+- `generation_requests.user_id` references `auth.users(id)` with ON DELETE RESTRICT.
+- `admin_financial_entries.created_by` references `auth.users(id)` with ON DELETE RESTRICT.
+- A separate self-referential RESTRICT constraint exists on `community_comments.parent_comment_id, post_id`; its impact on user-owned comment cleanup must be considered in any future deletion plan.
