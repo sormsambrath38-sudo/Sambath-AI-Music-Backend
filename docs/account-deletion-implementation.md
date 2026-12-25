@@ -49,3 +49,9 @@ Project inspected: `ogmbgoqukzingsmeuwjb`. No SQL writes or policy changes were 
 - `generation_requests.user_id` references `auth.users(id)` with ON DELETE RESTRICT.
 - `admin_financial_entries.created_by` references `auth.users(id)` with ON DELETE RESTRICT.
 - A separate self-referential RESTRICT constraint exists on `community_comments.parent_comment_id, post_id`; its impact on user-owned comment cleanup must be considered in any future deletion plan.
+
+### Additional security hardening in PR #56
+- The deletion service now reads the role directly from `profiles` using the service client. It does not trust a role value passed by a caller.
+- It fails closed if the profile cannot be verified and refuses Admin deletion based on the stored role.
+- Added mocked tests for caller-role spoofing and profile lookup failure.
+- The existing server authentication middleware resolves `req.user.id` and role from the verified bearer token plus the `profiles` row. A future route must pass only `req.user.id` to the service and must not accept a target user ID from request JSON.
