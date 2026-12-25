@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAccountDeletionService } = require("../lib/account-deletion-service");
 
-function makeSupabase({ restrictedTable = null, deleteError = null, storageError = null, userRole = "user", profileError = null, storageEntries = {} } = {}) {
+function makeSupabase({ restrictedTable = null, deleteError = null, storageError = null, removeError = null, malformedStorageData = false, userRole = "user", profileError = null, storageEntries = {} } = {}) {
   const calls = { removed: [], deletedUser: [], listed: [] };
   const supabase = {
     from(table) {
@@ -23,11 +23,11 @@ function makeSupabase({ restrictedTable = null, deleteError = null, storageError
           async list(prefix, options) {
             calls.listed.push({ bucket, prefix, options });
             const key = bucket + ":" + prefix;
-            return { data: storageEntries[key] || [], error: storageError };
+            return { data: malformedStorageData ? null : (storageEntries[key] || []), error: storageError };
           },
           async remove(paths) {
             calls.removed.push({ bucket, paths });
-            return { error: storageError };
+            return { error: removeError };
           }
         };
       }
@@ -146,6 +146,28 @@ test("does not delete the Auth user when Storage inventory fails", async () => {
   await assert.rejects(
     createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" }),
     /Could not inventory account storage/
+  );
+  assert.equal(calls.deletedUser.length, 0);
+});
+
+test("fails closed when Storage returns malformed inventory data", async () => {
+  const { supabase, calls } = makeSupabase({ malformedStorageData: true });
+  await assert.rejects(
+    createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" }),
+    /Could not inventory account storage/
+  );
+  assert.equal(calls.deletedUser.length, 0);
+  assert.equal(calls.removed.length, 0);
+});
+
+test("does not delete the Auth user when Storage object removal fails", async () => {
+  const { supabase, calls } = makeSupabase({
+    removeError: new Error("remove failed"),
+    storageEntries: { "account-media:u1": [{ name: "avatar.png", id: "file-1", metadata: { size: 10 } }] }
+  });
+  await assert.rejects(
+    createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" }),
+    /Could not remove account storage objects/
   );
   assert.equal(calls.deletedUser.length, 0);
 });
