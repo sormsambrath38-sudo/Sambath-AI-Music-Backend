@@ -8,6 +8,8 @@ This branch adds a testable orchestration service only. It is deliberately not m
 - Refuses admin-role accounts.
 - Requires the exact confirmation phrase.
 - Refuses deletion when rows exist in `generation_requests` or `admin_financial_entries`, because the live schema has RESTRICT foreign keys and those records must not be silently erased or reassigned.
+- Refuses deletion when the user owns Community comments or posts until threaded-comment retention, shared replies, and post-media cleanup are explicitly designed.
+- Refuses deletion when `song_artworks` rows exist because the referenced artwork bucket and object ownership lifecycle have not yet been verified.
 - Inventories and removes files only from the currently verified buckets: `account-media` and `music-audio`.
 - Calls Auth hard deletion only after known storage cleanup succeeds.
 - Returns a failure result if Auth deletion fails; known storage objects may already have been removed in that partial-failure case.
@@ -49,6 +51,12 @@ Project inspected: `ogmbgoqukzingsmeuwjb`. No SQL writes or policy changes were 
 - `generation_requests.user_id` references `auth.users(id)` with ON DELETE RESTRICT.
 - `admin_financial_entries.created_by` references `auth.users(id)` with ON DELETE RESTRICT.
 - A separate self-referential RESTRICT constraint exists on `community_comments.parent_comment_id, post_id`; its impact on user-owned comment cleanup must be considered in any future deletion plan.
+
+### Community and artwork dependency hardening
+- Read-only schema inspection confirmed a self-referential `community_comments` foreign key with `ON DELETE RESTRICT`, in addition to the post relationship. Deleting a parent comment can therefore be blocked by replies, including replies owned by other users.
+- The service now fails closed when the account owns any `community_comments` or `community_posts` rows. This intentionally preserves discussions and their media until a reviewed retention/deletion strategy exists.
+- The service also refuses deletion when `song_artworks` rows exist. The artwork metadata references a Storage bucket/path that is not yet part of the verified deletion inventory.
+- These checks are conservative safeguards, not a final content-retention policy. No production data was changed.
 
 ### Additional security hardening in PR #56
 - The deletion service now reads the role directly from `profiles` using the service client. It does not trust a role value passed by a caller.
