@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAccountDeletionService } = require("../lib/account-deletion-service");
 
-function makeSupabase({ restrictedTable = null, deleteError = null, storageError = null, userRole = "user", profileError = null } = {}) {
+function makeSupabase({ restrictedTable = null, deleteError = null, storageError = null, userRole = "user", profileError = null, storageEntries = {} } = {}) {
   const calls = { removed: [], deletedUser: [], listed: [] };
   const supabase = {
     from(table) {
@@ -20,9 +20,10 @@ function makeSupabase({ restrictedTable = null, deleteError = null, storageError
     storage: {
       from(bucket) {
         return {
-          async list(prefix) {
-            calls.listed.push({ bucket, prefix });
-            return { data: [], error: null };
+          async list(prefix, options) {
+            calls.listed.push({ bucket, prefix, options });
+            const key = bucket + ":" + prefix;
+            return { data: storageEntries[key] || [], error: storageError };
           },
           async remove(paths) {
             calls.removed.push({ bucket, paths });
@@ -96,6 +97,33 @@ test("removes known storage objects before deleting the Auth user", async () => 
   assert.equal(result.ok, true);
   assert.deepEqual(result.removed, { "account-media": 0, "music-audio": 0 });
   assert.deepEqual(calls.deletedUser, [{ id: "u1", soft: false }]);
+});
+
+test("recursively removes only objects under the user's folder and never lists the shared community folder", async () => {
+  const { supabase, calls } = makeSupabase({
+    storageEntries: {
+      "account-media:u1": [{ name: "avatar.png", id: "file-1", metadata: { size: 10 } }, { name: "covers", id: null, metadata: null }],
+      "account-media:u1/covers": [{ name: "cover.webp", id: "file-2", metadata: { size: 20 } }],
+      "music-audio:u1": [{ name: "song.mp3", id: "file-3", metadata: { size: 30 } }]
+    }
+  });
+  const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.removed, [
+    { bucket: "account-media", paths: ["u1/avatar.png", "u1/covers/cover.webp"] },
+    { bucket: "music-audio", paths: ["u1/song.mp3"] }
+  ]);
+  assert.equal(calls.listed.some(({ prefix }) => prefix === "community"), false);
+  assert.equal(calls.listed.some(({ prefix }) => prefix.startsWith("community/")), false);
+});
+
+test("does not delete the Auth user when Storage inventory fails", async () => {
+  const { supabase, calls } = makeSupabase({ storageError: new Error("storage unavailable") });
+  await assert.rejects(
+    createAccountDeletionService({ supabase }).deleteAccount({ userId: "u1", confirmation: "DELETE MY ACCOUNT" }),
+    /Could not inventory account storage/
+  );
+  assert.equal(calls.deletedUser.length, 0);
 });
 
 test("does not report success when Auth deletion fails", async () => {
