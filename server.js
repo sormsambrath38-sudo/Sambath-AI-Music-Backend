@@ -41,10 +41,6 @@ const AI_ASSISTANT_API_URL = (process.env.AI_ASSISTANT_API_URL || "").trim();
 const AI_ASSISTANT_API_KEY = process.env.AI_ASSISTANT_API_KEY || "";
 const AI_ASSISTANT_MODEL = (process.env.AI_ASSISTANT_MODEL || "").trim();
 const AI_ASSISTANT_TIMEOUT_MS = Math.min(90000, Math.max(15000, Number(process.env.AI_ASSISTANT_TIMEOUT_MS) || 45000));
-const ADMIN_AI_ASSISTANT_API_URL = (process.env.ADMIN_AI_ASSISTANT_API_URL || "").trim();
-const ADMIN_AI_ASSISTANT_API_KEY = process.env.ADMIN_AI_ASSISTANT_API_KEY || "";
-const ADMIN_AI_ASSISTANT_MODEL = (process.env.ADMIN_AI_ASSISTANT_MODEL || "").trim();
-const ADMIN_AI_ASSISTANT_TIMEOUT_MS = Math.min(90000, Math.max(15000, Number(process.env.ADMIN_AI_ASSISTANT_TIMEOUT_MS) || 45000));
 const adminAssistantRequestWindows = new Map();
 const { resolveFinancePeriod, summarizeFinanceEntries, buildFinanceInsightMessages } = require("./lib/admin-finance-assistant");
 const { summarizeAdminSecurityEvents, buildAdminSecurityWarnings, buildAdminSystemChecks } = require("./lib/admin-security");
@@ -2818,7 +2814,8 @@ app.post("/api/v1/admin/finance", requireAuth, requireAdmin, async (req, res) =>
 });
 
 app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req, res) => {
-  if (!ADMIN_AI_ASSISTANT_API_URL || !ADMIN_AI_ASSISTANT_API_KEY || !ADMIN_AI_ASSISTANT_MODEL) {
+  // User and Admin share one provider configuration and one atomic pilot budget.
+  if (!AI_ASSISTANT_API_URL || !AI_ASSISTANT_API_KEY || !AI_ASSISTANT_MODEL) {
     return res.status(503).json({
       ok: false,
       code: "ADMIN_AI_ASSISTANT_NOT_CONFIGURED",
@@ -2827,10 +2824,10 @@ app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req
   }
   let providerUrl;
   try {
-    providerUrl = new URL(ADMIN_AI_ASSISTANT_API_URL);
-    if (providerUrl.protocol !== "https:" || providerUrl.username || providerUrl.password || providerUrl.hash) {
-      throw new Error("Invalid Admin AI provider URL.");
-    }
+    providerUrl = new URL(AI_ASSISTANT_API_URL);
+    const localHttp = providerUrl.protocol === "http:" && ["localhost", "127.0.0.1"].includes(providerUrl.hostname);
+    if (providerUrl.protocol !== "https:" && !localHttp) throw new Error("HTTPS is required.");
+    if (providerUrl.username || providerUrl.password || providerUrl.hash) throw new Error("Invalid provider URL.");
   } catch (_) {
     return res.status(503).json({ ok: false, code: "ADMIN_AI_ASSISTANT_CONFIG_INVALID", error: "Admin AI configuration is invalid." });
   }
@@ -2849,33 +2846,86 @@ app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req
     return res.status(500).json({ ok: false, error: "Could not load finance data for analysis." });
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ADMIN_AI_ASSISTANT_TIMEOUT_MS);
+  if (!supabaseReady || !supabase) {
+    return res.status(503).json({ ok: false, code: "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE", error: "Assistant accounting is not available yet." });
+  }
+
+  let reservation;
   try {
-    const response = await fetch(ADMIN_AI_ASSISTANT_API_URL, {
+    assistantCostRates();
+    reservation = await reserveAssistantBudget(supabase, { userId: req.user.id });
+  } catch (budgetError) {
+    const limitReached = budgetError?.code === "AI_ASSISTANT_BUDGET_LIMIT_REACHED";
+    console.error("[ADMIN AI FINANCE] Budget reservation failed:", limitReached ? "limit reached" : "accounting unavailable", { code: budgetError?.cause?.code || budgetError?.code || "UNKNOWN" });
+    return res.status(limitReached ? 429 : 503).json({
+      ok: false,
+      code: limitReached ? "AI_ASSISTANT_BUDGET_LIMIT_REACHED" : "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE",
+      error: limitReached ? "The AI assistant pilot budget has been reached." : "The assistant is temporarily unavailable."
+    });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), AI_ASSISTANT_TIMEOUT_MS);
+  try {
+    const response = await fetch(AI_ASSISTANT_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: "Bearer " + ADMIN_AI_ASSISTANT_API_KEY
+        Authorization: "Bearer " + AI_ASSISTANT_API_KEY
       },
       body: JSON.stringify({
-        model: ADMIN_AI_ASSISTANT_MODEL,
-        temperature: 0.2,
-        max_tokens: 1000,
+        model: AI_ASSISTANT_MODEL,
+        reasoning_effort: "none",
+        max_completion_tokens: 1000,
         messages: buildFinanceInsightMessages(report.totals, period, report.count, report.possiblyTruncated)
       }),
       signal: controller.signal
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      console.error("[ADMIN AI FINANCE] Provider returned HTTP", response.status);
+      const providerError = payload?.error || {};
+      console.error("[ADMIN AI FINANCE] Provider returned HTTP", response.status, {
+        type: typeof providerError.type === "string" ? providerError.type.slice(0, 80) : undefined,
+        code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined,
+        param: typeof providerError.param === "string" ? providerError.param.slice(0, 80) : undefined
+      });
+      if (response.status === 400) {
+        try {
+          await releaseAssistantBudget(supabase, reservation);
+        } catch (_) {
+          console.error("[ADMIN AI FINANCE] Failed-request reservation release failed.");
+        }
+      }
       return res.status(502).json({ ok: false, code: "ADMIN_AI_PROVIDER_ERROR", error: "Admin AI could not complete this analysis." });
     }
     const answer = extractAssistantAnswer(payload);
-    if (!answer) return res.status(502).json({ ok: false, code: "ADMIN_AI_EMPTY_RESPONSE", error: "Admin AI did not return an analysis." });
+    if (!answer) {
+      console.error("[ADMIN AI FINANCE] Provider returned no usable answer.");
+      return res.status(502).json({ ok: false, code: "ADMIN_AI_EMPTY_RESPONSE", error: "Admin AI did not return an analysis." });
+    }
+    const usage = payload?.usage;
+    const inputTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens);
+    const outputTokens = Number(usage?.completion_tokens ?? usage?.output_tokens);
+    if (!Number.isInteger(inputTokens) || inputTokens < 0 || !Number.isInteger(outputTokens) || outputTokens < 0) {
+      console.error("[ADMIN AI FINANCE] Usage metadata missing; reservation retained for reconciliation.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
+
+    try {
+      await settleAssistantBudget(supabase, reservation, {
+        inputTokens,
+        outputTokens,
+        model: AI_ASSISTANT_MODEL,
+        action: "admin_finance_insights"
+      });
+    } catch (_) {
+      console.error("[ADMIN AI FINANCE] Usage settlement failed; reservation retained.");
+      return res.json({ ok: true, answer, usage_pending: true });
+    }
     return res.json({
       ok: true,
       answer,
+      usage_recorded: true,
       finance_data: {
         records_analyzed: report.entries.length,
         recorded_revenue_usd: report.totals.recordedRevenueUsd,
@@ -2887,11 +2937,12 @@ app.post("/api/v1/admin/finance/insights", requireAuth, requireAdmin, async (req
     });
   } catch (error) {
     const timedOut = error?.name === "AbortError";
-    console.error("[ADMIN AI FINANCE] Request failed:", timedOut ? "timeout" : (error?.message || "unknown error"));
+    console.error("[ADMIN AI FINANCE] Request outcome unknown; budget reservation retained for reconciliation:", timedOut ? "timeout" : (error?.message || "unknown error"));
     return res.status(timedOut ? 504 : 502).json({
       ok: false,
-      code: timedOut ? "ADMIN_AI_TIMEOUT" : "ADMIN_AI_UNAVAILABLE",
-      error: timedOut ? "Admin AI analysis timed out." : "Admin AI is temporarily unavailable."
+      code: timedOut ? "ADMIN_AI_TIMEOUT_RECONCILIATION_REQUIRED" : "ADMIN_AI_OUTCOME_UNKNOWN",
+      usage_pending: true,
+      error: timedOut ? "The assistant request timed out; its usage is being held for reconciliation." : "The assistant request outcome is uncertain; its usage is being held for reconciliation."
     });
   } finally {
     clearTimeout(timeout);
@@ -2937,7 +2988,7 @@ app.get("/api/v1/admin/alerts", requireAuth, requireAdmin, async (req, res) => {
       supabaseConfigured: supabaseReady,
       musicProviderConfigured: Boolean(ACE_URL),
       userAiConfigured: Boolean(AI_ASSISTANT_API_URL && AI_ASSISTANT_API_KEY && AI_ASSISTANT_MODEL),
-      adminAiConfigured: Boolean(ADMIN_AI_ASSISTANT_API_URL && ADMIN_AI_ASSISTANT_API_KEY && ADMIN_AI_ASSISTANT_MODEL),
+      adminAiConfigured: Boolean(AI_ASSISTANT_API_URL && AI_ASSISTANT_API_KEY && AI_ASSISTANT_MODEL),
       auditTableReady
     });
     return res.json({
