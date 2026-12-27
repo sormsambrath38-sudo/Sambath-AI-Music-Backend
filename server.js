@@ -113,6 +113,24 @@ async function aceRequest(path, options = {}) {
   return data;
 }
 
+async function storageObjectExists(bucketName, objectPath) {
+  const bucket = String(bucketName || "");
+  const path = String(objectPath || "");
+  if (!bucket || !path || path.startsWith("/") || path.includes("..")) {
+    throw new Error("Invalid saved audio Storage path");
+  }
+  const slash = path.lastIndexOf("/");
+  const folder = slash >= 0 ? path.slice(0, slash) : "";
+  const objectName = slash >= 0 ? path.slice(slash + 1) : path;
+  if (!objectName) throw new Error("Invalid saved audio Storage filename");
+  const { data, error } = await supabase.storage.from(bucket).list(folder, {
+    search: objectName,
+    limit: 100
+  });
+  if (error) throw new Error("Could not verify saved audio Storage object: " + error.message);
+  return Array.isArray(data) && data.some(item => item.name === objectName);
+}
+
 async function saveAudioToStorage(taskId, userId, audioFile) {
   if (!supabaseReady || !supabase) {
     throw new Error("Supabase is not configured");
@@ -142,12 +160,16 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
     throw new Error(existingError.message);
   }
 
-  if (existingAsset) {
-    if (existingAsset.user_id !== userId) {
-      throw new Error("Audio ownership mismatch");
-    }
+  if (existingAsset && existingAsset.user_id !== userId) {
+    throw new Error("Audio ownership mismatch");
+  }
 
+  if (existingAsset && await storageObjectExists(existingAsset.bucket_name, existingAsset.object_path)) {
     return existingAsset;
+  }
+
+  if (existingAsset) {
+    console.warn("[MP3 DIAG] Audio metadata exists but Storage object is missing; attempting recovery:", { taskId });
   }
 
   const response = await fetch(`${ACE_URL}${audioFile}`, {
@@ -248,8 +270,7 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
     "utf8"
   ).toString("hex");
 
-  const objectPath =
-    `${userId}/${safeTaskId}.${extension}`;
+  const objectPath = existingAsset?.object_path || `${userId}/${safeTaskId}.${extension}`;
 
   const { error: uploadError } = await supabase
     .storage
@@ -265,19 +286,30 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
     );
   }
 
-  const { data: asset, error: insertError } =
-    await supabase
+  if (existingAsset) {
+    const { data: asset, error: updateError } = await supabase
       .from("music_assets")
-      .insert({
-        task_id: taskId,
-        user_id: userId,
-        bucket_name: bucketName,
-        object_path: objectPath,
-        mime_type: mimeType,
-        file_size: audioBuffer.length
-      })
+      .update({ bucket_name: bucketName, object_path: objectPath, mime_type: mimeType, file_size: audioBuffer.length })
+      .eq("task_id", taskId)
+      .eq("user_id", userId)
       .select("*")
       .single();
+    if (updateError) throw new Error(`Could not refresh audio metadata: ${updateError.message}`);
+    return asset;
+  }
+
+  const { data: asset, error: insertError } = await supabase
+    .from("music_assets")
+    .insert({
+      task_id: taskId,
+      user_id: userId,
+      bucket_name: bucketName,
+      object_path: objectPath,
+      mime_type: mimeType,
+      file_size: audioBuffer.length
+    })
+    .select("*")
+    .single();
 
   if (insertError) {
     const { data: existingAfterInsert } = await supabase
@@ -285,17 +317,11 @@ async function saveAudioToStorage(taskId, userId, audioFile) {
       .select("*")
       .eq("task_id", taskId)
       .maybeSingle();
-
-    if (
-      existingAfterInsert &&
-      existingAfterInsert.user_id === userId
-    ) {
+    if (existingAfterInsert && existingAfterInsert.user_id === userId &&
+        await storageObjectExists(existingAfterInsert.bucket_name, existingAfterInsert.object_path)) {
       return existingAfterInsert;
     }
-
-    throw new Error(
-      `Could not save audio metadata: ${insertError.message}`
-    );
+    throw new Error(`Could not save audio metadata: ${insertError.message}`);
   }
 
   return asset;
