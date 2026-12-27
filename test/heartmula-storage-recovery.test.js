@@ -16,6 +16,7 @@ function storageFixture({ objectExists }) {
   };
 
   const supabase = {
+    async rpc() { return { data: { ok: true }, error: null }; },
     from(table) {
       let action = "select";
       let payload = null;
