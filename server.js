@@ -2474,7 +2474,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     reservation = await reserveAssistantBudget(supabase, { userId: req.user.id });
   } catch (budgetError) {
     const limitReached = budgetError?.code === "AI_ASSISTANT_BUDGET_LIMIT_REACHED";
-    console.error("[AI ASSISTANT] Budget reservation failed:", limitReached ? "limit reached" : "accounting unavailable");
+    console.error("[AI ASSISTANT] Budget reservation failed:", limitReached ? "limit reached" : "accounting unavailable", { code: budgetError?.cause?.code || budgetError?.code || "UNKNOWN" });
     return res.status(limitReached ? 429 : 503).json({
       ok: false,
       code: limitReached ? "AI_ASSISTANT_BUDGET_LIMIT_REACHED" : "AI_ASSISTANT_ACCOUNTING_UNAVAILABLE",
