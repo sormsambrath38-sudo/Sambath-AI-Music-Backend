@@ -42,7 +42,8 @@ No paid provider or model is selected by this change. The owner must choose and 
 - `POST /api/v1/admin/finance` — owner/admin-only manual USD revenue/expense entry.
 - `POST /api/v1/admin/finance/insights` — owner/admin-only AI analysis of aggregate recorded finance figures.
 - Supported periods: `today`, `month`, `7d`, `30d`, `90d`, `all`.
-- Admin AI uses separate optional `ADMIN_AI_ASSISTANT_API_URL`, `ADMIN_AI_ASSISTANT_API_KEY`, and `ADMIN_AI_ASSISTANT_MODEL` settings. It remains disabled until all are configured.
-- Admin AI uses a separate three-requests-per-five-minutes per-admin in-memory rate limit and sends aggregate figures only, not individual finance descriptions or user song content.
+- Admin AI uses the same `AI_ASSISTANT_API_URL`, `AI_ASSISTANT_API_KEY`, and `AI_ASSISTANT_MODEL` settings as the writing assistant; no separate Admin provider credentials are required.
+- User and Admin requests share one atomic pilot budget and one usage ledger. The default pilot limit is USD 5 (`AI_ASSISTANT_BUDGET_LIMIT_USD`) with a per-request reservation of USD 0.02 (`AI_ASSISTANT_MAX_RESERVATION_USD`); token rates must be explicitly configured with `AI_ASSISTANT_INPUT_USD_PER_MILLION` and `AI_ASSISTANT_OUTPUT_USD_PER_MILLION`.
+- Admin AI keeps a separate three-requests-per-five-minutes per-admin in-memory rate limit and sends aggregate figures only, not individual finance descriptions or user song content.
 - The analysis is explicitly limited to manually recorded finance entries; it must not be treated as provider invoice reconciliation or complete generation-cost accounting.
 - No customer Credit price, membership price, wallet balance, provider, database schema, or production secret is changed by these endpoints.
