@@ -77,3 +77,31 @@ test("AI assistant uses benchmark-derived songwriting craft without copying refe
   assert.ok(server.includes("Create new imagery and wording from the user's own story"));
   assert.ok(server.includes("align mood, vocal delivery, melody, instrumentation, tempo and arrangement"));
 });
+
+
+test("Admin finance insights shares the User provider and pilot budget", () => {
+  const routeStart = server.indexOf('app.post("/api/v1/admin/finance/insights"');
+  const routeEnd = server.indexOf("// ADMIN SECURITY AUDIT", routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  const route = server.slice(routeStart, routeEnd);
+  assert.ok(route.includes("AI_ASSISTANT_API_URL"));
+  assert.ok(route.includes("AI_ASSISTANT_API_KEY"));
+  assert.ok(route.includes("AI_ASSISTANT_MODEL"));
+  assert.ok(route.includes("assistantCostRates()"));
+  assert.ok(route.includes("reserveAssistantBudget(supabase, { userId: req.user.id })"));
+  assert.ok(route.includes('action: "admin_finance_insights"'));
+  assert.ok(route.includes("settleAssistantBudget(supabase, reservation"));
+  assert.ok(route.includes("usage_recorded: true"));
+  assert.ok(route.includes("usage_pending: true"));
+  assert.ok(route.includes("budget reservation retained for reconciliation"));
+  assert.ok(!route.includes("ADMIN_AI_ASSISTANT_API_KEY"));
+});
+
+test("Admin finance insights keeps a shared reservation when provider outcome is uncertain", () => {
+  const routeStart = server.indexOf('app.post("/api/v1/admin/finance/insights"');
+  const routeEnd = server.indexOf("// ADMIN SECURITY AUDIT", routeStart);
+  const route = server.slice(routeStart, routeEnd);
+  assert.ok(route.includes("AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED"));
+  assert.ok(route.includes("AI_ASSISTANT_OUTCOME_UNKNOWN"));
+  assert.ok(route.includes("releaseAssistantBudget(supabase, reservation)"));
+});
