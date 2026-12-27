@@ -2494,8 +2494,8 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       },
       body: JSON.stringify({
         model: AI_ASSISTANT_MODEL,
-        temperature: 0.65,
-        max_tokens: 1800,
+        reasoning_effort: "none",
+        max_completion_tokens: 1800,
         messages: [
           {
             role: "system",
@@ -2526,7 +2526,22 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      console.error("[AI ASSISTANT] Provider returned HTTP", response.status);
+      const providerError = payload?.error && typeof payload.error === "object" ? payload.error : {};
+      console.error("[AI ASSISTANT] Provider returned HTTP", response.status, {
+        type: typeof providerError.type === "string" ? providerError.type.slice(0, 80) : undefined,
+        code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined,
+        param: typeof providerError.param === "string" ? providerError.param.slice(0, 80) : undefined
+      });
+      // A validation rejection (HTTP 400) is definitive: no completion was created.
+      // Release only this reservation; keep ambiguous failures held for reconciliation.
+      if (response.status === 400 && !reservationSettled) {
+        try {
+          await releaseAssistantBudget(supabase, reservation);
+          reservationSettled = true;
+        } catch (releaseError) {
+          console.error("[AI ASSISTANT] Rejected-request reservation release failed:", releaseError?.cause?.code || releaseError?.code || "UNKNOWN");
+        }
+      }
       return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR", error: "The assistant could not complete this request." });
     }
     const answer = extractAssistantAnswer(payload);

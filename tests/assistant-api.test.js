@@ -33,8 +33,20 @@ test("AI assistant validates user content, rate limits, and times out safely", (
   assert.ok(server.includes("usage_pending: true"));
 });
 
-test("AI assistant does not expose provider response details or claim to perform music actions", () => {
-  assert.ok(server.includes('return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR"'));
+test("AI assistant uses GPT-6-compatible Chat Completions parameters", () => {
+  assert.ok(server.includes('reasoning_effort: "none"'));
+  assert.ok(server.includes("max_completion_tokens: 1800"));
+  assert.ok(!server.includes("temperature: 0.65"));
+  assert.ok(!server.includes("max_tokens: 1800"));
+});
+
+test("AI assistant logs safe provider error metadata without exposing details to clients", () => {
+  assert.ok(server.includes('providerError.type.slice(0, 80)'));
+  assert.ok(server.includes('providerError.code.slice(0, 80)'));
+  assert.ok(server.includes('providerError.param.slice(0, 80)'));
+  assert.ok(server.includes('code: "AI_ASSISTANT_PROVIDER_ERROR"'));
+  assert.ok(server.includes("response.status === 400"));
+  assert.ok(server.includes("releaseAssistantBudget(supabase, reservation)"));
   assert.ok(server.includes("Never claim that audio was generated, saved, published or changed."));
   assert.ok(server.includes("Respond in the requested output language."));
 });
