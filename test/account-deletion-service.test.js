@@ -53,7 +53,7 @@ test("requires explicit confirmation and never touches storage", async () => {
 });
 
 test("protects admin accounts", async () => {
-  const { supabase, calls } = makeSupabase();
+  const { supabase, calls } = makeSupabase({ userRole: "admin" });
   const result = await createAccountDeletionService({ supabase }).deleteAccount({ userId: "admin1", confirmation: "DELETE MY ACCOUNT" });
   assert.equal(result.code, "ADMIN_ACCOUNT_PROTECTED");
   assert.equal(calls.deletedUser.length, 0);
