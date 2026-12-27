@@ -102,3 +102,18 @@ test("only definite provider 4xx errors are classified as safe rejection", () =>
   assert.equal(providerErrorIsDefinitive({ status: 503 }), false);
   assert.equal(providerErrorIsDefinitive({ code: "ETIMEDOUT" }), false);
 });
+
+test("treats timeout, conflict, too-early and rate-limit responses as ambiguous", () => {
+  for (const status of [408, 409, 425, 429]) {
+    assert.equal(providerErrorIsDefinitive({ status }), false, String(status));
+  }
+});
+
+test("releases reservations only for definitive client rejection responses", () => {
+  for (const status of [400, 401, 403, 404, 413, 422]) {
+    assert.equal(providerErrorIsDefinitive({ status }), true, String(status));
+  }
+  for (const status of [408, 409, 425, 429, 500, 502, 503]) {
+    assert.equal(providerErrorIsDefinitive({ status }), false, String(status));
+  }
+});
