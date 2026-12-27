@@ -842,9 +842,9 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
       });
     }
 
-    // 3. If audio already exists, return its download route
-    if (existingAsset) {
-      console.log("[MP3 DIAG] Existing saved audio found:", {
+    // 3. Return a completed song only when its private Storage object exists.
+    if (existingAsset && await storageObjectExists(existingAsset.bucket_name, existingAsset.object_path)) {
+      console.log("[MP3 DIAG] Existing saved audio verified:", {
         taskId: savedJob.task_id,
         fileSize: existingAsset.file_size
       });
@@ -864,6 +864,12 @@ app.get("/api/v1/music/jobs/:id", requireAuth, async (req, res) => {
         audio_url: `/api/v1/music/jobs/${encodeURIComponent(
           savedJob.task_id
         )}/audio`
+      });
+    }
+
+    if (existingAsset) {
+      console.warn("[MP3 DIAG] Audio metadata exists but Storage object is missing; checking provider recovery:", {
+        taskId: savedJob.task_id
       });
     }
 
