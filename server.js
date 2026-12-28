@@ -2520,7 +2520,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const assistantMessages = [{ role: "system", content: systemPrompt }];
   if (action === "companion_chat") {
     assistantMessages.push(...conversation);
-    assistantMessages.push({ role: "user", content: "Current song workspace context (may be empty):\\n" + userBrief + "\\n\\nLatest user message:\\n" + message });
+    assistantMessages.push({ role: "user", content: "Current song workspace context (may be empty):\n" + userBrief + "\n\nLatest user message:\n" + message });
   } else {
     assistantMessages.push({ role: "user", content: userBrief });
   }
