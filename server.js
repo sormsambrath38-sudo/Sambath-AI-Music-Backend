@@ -10,6 +10,7 @@ const { startHeartMuLaGeneration } = require("./lib/heartmula-lifecycle");
 const { normalizeHeartMuLaTask } = require("./lib/heartmula-generation");
 const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
+const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
 
 const app = express();
 
@@ -2504,6 +2505,8 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
               "Be warm, concise and practical. Do not mention APIs, models, providers, server errors or internal implementation. " +
               "Never claim that audio was generated, saved, published or changed. Preserve the user's original lyrics unless they explicitly ask for a new draft. " +
               "For Khmer, use natural, clear, singable Khmer rather than awkward literal translation. " +
+              "Write directly in the requested language; never draft in English and translate afterward. Use the language-specific native-writing rules below for both lyrics and Song Description. " +
+              buildNativeLanguageGuidance(language) + " " +
               "Use the following Sambath songwriting benchmark principles as craft guidance, never as text to reproduce: " +
               "build a vivid scene with concrete setting and sensory details; establish one clear emotional conflict; " +
               "let emotion progress naturally from restrained verses through a rising pre-chorus to a memorable chorus; " +
