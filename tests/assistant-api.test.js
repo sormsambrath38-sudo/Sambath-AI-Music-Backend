@@ -77,3 +77,14 @@ test("AI assistant uses benchmark-derived songwriting craft without copying refe
   assert.ok(server.includes("Create new imagery and wording from the user's own story"));
   assert.ok(server.includes("align mood, vocal delivery, melody, instrumentation, tempo and arrangement"));
 });
+
+test("AI assistant supports bounded multi-turn creative chat without trusting client roles", () => {
+  assert.ok(server.includes('companion_chat: "Act as the user'));
+  assert.ok(server.includes('const message = assistantText(input.message, 3000);'));
+  assert.ok(server.includes('const referenceMaterial = assistantText(input.reference_material, 8000);'));
+  assert.ok(server.includes('input.conversation.slice(-12)'));
+  assert.ok(server.includes('["user", "assistant"].includes(item.role)'));
+  assert.ok(server.includes('assistantMessages.push(...conversation)'));
+  assert.ok(server.includes('assistantMessages.push({ role: "user", content: message })'));
+  assert.ok(server.includes('Current song workspace context (may be empty):'));
+});
