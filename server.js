@@ -2,6 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
+const { createPayWayRouter } = require("./lib/aba-payway-routes");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
 const { createHeartMuLaClient } = require("./lib/heartmula-client");
@@ -449,6 +450,9 @@ function requireAdmin(req, res, next) {
   recordAdminSecurityEvent(req, "admin_access_granted", "granted");
   next();
 }
+// ABA PayWay Sandbox credit top-up routes. Production is disabled in lib/aba-payway.js.
+app.use("/api/v1/payments/aba", createPayWayRouter({ express, supabase, requireAuth }));
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
