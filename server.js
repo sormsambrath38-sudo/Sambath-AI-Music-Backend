@@ -2519,9 +2519,8 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     "Return clear, actionable edits while preserving the writer intended meaning and original voice.\n\nTask: " + instruction;
   const assistantMessages = [{ role: "system", content: systemPrompt }];
   if (action === "companion_chat") {
-    assistantMessages.push({ role: "system", content: "Current song workspace context (may be empty):\n" + userBrief });
     assistantMessages.push(...conversation);
-    assistantMessages.push({ role: "user", content: message });
+    assistantMessages.push({ role: "user", content: "Current song workspace context (may be empty):\\n" + userBrief + "\\n\\nLatest user message:\\n" + message });
   } else {
     assistantMessages.push({ role: "user", content: userBrief });
   }
