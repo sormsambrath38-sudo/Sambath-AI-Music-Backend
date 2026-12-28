@@ -518,8 +518,8 @@ app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
       .select("id,code,display_name,billing_interval,amount,currency,generation_credits_per_cycle,download_credits_per_cycle,song_doctor_credits_per_cycle,plan_features")
       .eq("is_active",true).order("amount",{ascending:true});
     if(error) {
-      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
-        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet."});
+      if(error.code==="42P01" || error.code==="42703" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet. Apply the reviewed membership schema migration first."});
       throw error;
     }
     return res.json({ok:true,plans:data||[],note:"Plan prices and allowances are owner-configured; no plans are activated by default."});
