@@ -2,6 +2,9 @@
 -- Adds immutable package snapshots to payment rows and an atomic, idempotent wallet settlement RPC.
 -- This migration does not seed packages, create live credentials, or enable production PayWay.
 
+-- Explicit service-role grants are required for Data API access on newly created public tables.
+grant select, insert, update on table public.credit_packages to service_role;
+
 alter table public.payment_transactions
   add column if not exists payment_purpose text,
   add column if not exists credit_package_id uuid,
