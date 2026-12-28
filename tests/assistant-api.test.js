@@ -18,7 +18,7 @@ test("AI assistant provider is opt-in and disabled when secrets or model are mis
 });
 
 test("AI assistant supports every action used by the Create Studio", () => {
-  const actions = ["lyrics_guide", "generate_lyrics", "review_lyrics", "hook_improvement", "vocal_direction", "generate_description", "companion"];
+  const actions = ["lyrics_guide", "generate_lyrics", "review_lyrics", "hook_improvement", "vocal_direction", "generate_description", "companion", "companion_chat"];
   for (const action of actions) assert.ok(server.includes(action + ":"), "Missing assistant action " + action);
 });
 
@@ -55,6 +55,9 @@ test("README documents safe, opt-in configuration and no default paid provider",
   assert.ok(readme.includes("The endpoint is **disabled by default**."));
   assert.ok(readme.includes("No paid provider or model is selected by this change."));
   assert.ok(readme.includes("AI_ASSISTANT_API_KEY"));
+  assert.ok(readme.includes("multi-turn `companion_chat`"));
+  assert.ok(readme.includes("up to 12 prior user/assistant messages"));
+  assert.ok(readme.includes("not persisted to the database"));
 });
 
 
@@ -76,4 +79,15 @@ test("AI assistant uses benchmark-derived songwriting craft without copying refe
   assert.ok(server.includes("Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording"));
   assert.ok(server.includes("Create new imagery and wording from the user's own story"));
   assert.ok(server.includes("align mood, vocal delivery, melody, instrumentation, tempo and arrangement"));
+});
+
+test("AI assistant supports bounded multi-turn creative chat without trusting client roles", () => {
+  assert.ok(server.includes('companion_chat: "Act as the user'));
+  assert.ok(server.includes('const message = assistantText(input.message, 3000);'));
+  assert.ok(server.includes('const referenceMaterial = assistantText(input.reference_material, 8000);'));
+  assert.ok(server.includes('input.conversation.slice(-12)'));
+  assert.ok(server.includes('["user", "assistant"].includes(item.role)'));
+  assert.ok(server.includes('assistantMessages.push(...conversation)'));
+  assert.ok(server.includes('Latest user message:\\n" + message'));
+  assert.ok(server.includes('Current song workspace context (may be empty):'));
 });
