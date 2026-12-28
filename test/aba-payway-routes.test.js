@@ -63,3 +63,57 @@ test("callback rejects an invalid signature", async () => {
     assert.equal(body.error, "Invalid callback signature");
   });
 });
+
+
+test("ABA Check Transaction nested data approves only a fully verified USD payment", () => {
+  const {
+    isPaidResult,
+    pickVerifiedAmount,
+    pickVerifiedCurrency
+  } = require("../lib/aba-payway-routes");
+  const response = {
+    data: {
+      payment_status_code: 0,
+      payment_status: "APPROVED",
+      payment_amount: 12.5,
+      payment_currency: "USD",
+      original_amount: 12.5,
+      original_currency: "USD"
+    },
+    status: { code: "00", message: "Success!" }
+  };
+  assert.equal(isPaidResult(response), true);
+  assert.equal(pickVerifiedAmount(response), 12.5);
+  assert.equal(pickVerifiedCurrency(response), "USD");
+});
+
+test("ABA Check Transaction nested pending or non-USD results cannot be treated as a paid USD top-up", () => {
+  const {
+    isPaidResult,
+    pickVerifiedAmount,
+    pickVerifiedCurrency
+  } = require("../lib/aba-payway-routes");
+  const pending = {
+    data: {
+      payment_status_code: 2,
+      payment_status: "PENDING",
+      payment_amount: 0,
+      payment_currency: ""
+    },
+    status: { code: "00", message: "Success!" }
+  };
+  assert.equal(isPaidResult(pending), false);
+  assert.equal(pickVerifiedAmount(pending), null);
+  assert.equal(pickVerifiedCurrency(pending), "");
+
+  const khrPaid = {
+    data: {
+      payment_status_code: 0,
+      payment_status: "APPROVED",
+      payment_amount: 50000,
+      payment_currency: "KHR"
+    }
+  };
+  assert.equal(isPaidResult(khrPaid), true);
+  assert.equal(pickVerifiedCurrency(khrPaid), "KHR");
+});
