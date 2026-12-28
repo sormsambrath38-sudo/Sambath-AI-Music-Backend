@@ -18,7 +18,7 @@ test("AI assistant provider is opt-in and disabled when secrets or model are mis
 });
 
 test("AI assistant supports every action used by the Create Studio", () => {
-  const actions = ["lyrics_guide", "generate_lyrics", "review_lyrics", "hook_improvement", "vocal_direction", "generate_description", "companion"];
+  const actions = ["lyrics_guide", "generate_lyrics", "review_lyrics", "hook_improvement", "vocal_direction", "generate_description", "companion", "companion_chat"];
   for (const action of actions) assert.ok(server.includes(action + ":"), "Missing assistant action " + action);
 });
 
@@ -85,6 +85,6 @@ test("AI assistant supports bounded multi-turn creative chat without trusting cl
   assert.ok(server.includes('input.conversation.slice(-12)'));
   assert.ok(server.includes('["user", "assistant"].includes(item.role)'));
   assert.ok(server.includes('assistantMessages.push(...conversation)'));
-  assert.ok(server.includes('Latest user message:\\n" + message'));
+  assert.ok(server.includes('assistantMessages.push({ role: "user", content: message })'));
   assert.ok(server.includes('Current song workspace context (may be empty):'));
 });
