@@ -87,6 +87,32 @@ test("ABA Check Transaction nested data approves only a fully verified USD payme
   assert.equal(pickVerifiedCurrency(response), "USD");
 });
 
+test("ABA Check Transaction settlement metadata is read from nested response.data", () => {
+  const { getVerifiedTransactionDetails } = require("../lib/aba-payway-routes");
+  const response = {
+    data: {
+      payment_status_code: 0,
+      payment_status: "APPROVED",
+      transaction_id: "provider-tx-123",
+      bank_ref: "bank-ref-456",
+      apv: "approval-789"
+    },
+    status: { code: "00", message: "Success!" }
+  };
+  assert.deepEqual(getVerifiedTransactionDetails(response), {
+    status: "APPROVED",
+    transactionId: "provider-tx-123",
+    reference: "bank-ref-456"
+  });
+
+  const pending = { data: { payment_status: "PENDING", payment_status_code: 2 } };
+  assert.deepEqual(getVerifiedTransactionDetails(pending), {
+    status: "PENDING",
+    transactionId: null,
+    reference: null
+  });
+});
+
 test("ABA Check Transaction nested pending or non-USD results cannot be treated as a paid USD top-up", () => {
   const {
     isPaidResult,
