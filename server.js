@@ -529,7 +529,8 @@ app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
   }
 });
 
-// Public-to-authenticated, read-only catalog. Checkout is intentionally not created here.
+// Authenticated read-only catalog. Checkout is enabled only when every required
+// Sandbox credential and mobile return setting is present; no production mode.
 app.get("/api/v1/credit-packages", requireAuth, async (req, res) => {
   try {
     const { data, error } = await supabase.from("credit_packages")
@@ -543,7 +544,26 @@ app.get("/api/v1/credit-packages", requireAuth, async (req, res) => {
       }
       throw error;
     }
-    return res.json({ ok: true, packages: data || [], checkout_enabled: false });
+    let sandboxCredentialsReady = false;
+    try {
+      const { readSandboxConfig } = require("./lib/aba-payway");
+      sandboxCredentialsReady = readSandboxConfig(process.env).configured;
+    } catch (_) {
+      sandboxCredentialsReady = false;
+    }
+    const callbackUrl = String(process.env.ABA_PAYWAY_CALLBACK_URL || "").trim();
+    const androidScheme = String(process.env.ABA_PAYWAY_ANDROID_SCHEME || "").trim();
+    const iosScheme = String(process.env.ABA_PAYWAY_IOS_SCHEME || "").trim();
+    const checkoutEnabled = sandboxCredentialsReady &&
+      /^https:\/\//i.test(callbackUrl) &&
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(androidScheme) &&
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(iosScheme);
+    return res.json({
+      ok: true,
+      packages: data || [],
+      checkout_enabled: checkoutEnabled,
+      checkout_environment: "sandbox"
+    });
   } catch (error) {
     console.error("[CREDIT PACKAGES]", error.message);
     return res.status(500).json({ ok: false, error: "Could not load credit packages." });
