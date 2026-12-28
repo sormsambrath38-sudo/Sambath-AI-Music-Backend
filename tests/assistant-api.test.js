@@ -55,6 +55,9 @@ test("README documents safe, opt-in configuration and no default paid provider",
   assert.ok(readme.includes("The endpoint is **disabled by default**."));
   assert.ok(readme.includes("No paid provider or model is selected by this change."));
   assert.ok(readme.includes("AI_ASSISTANT_API_KEY"));
+  assert.ok(readme.includes("multi-turn `companion_chat`"));
+  assert.ok(readme.includes("up to 12 prior user/assistant messages"));
+  assert.ok(readme.includes("not persisted to the database"));
 });
 
 
