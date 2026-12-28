@@ -31,7 +31,7 @@ test("creative companion preserves untouched sections during targeted revisions"
 test("lyrics and Song Description use clean formatting and original song identity", () => {
   assert.match(server, /avoid decorative Markdown, asterisks, hashtags, emojis/);
   assert.match(server, /distinct in title, hook, imagery and emotional progression/);
-  assert.match(server, /never recycle prior drafts or sample wording/);
+  assert.match(server, /do not recycle prior drafts or sample wording/);
   assert.match(server, /mood, vocal setup, genre\/style, melody, instruments, tempo\/groove and arrangement progression/);
 });
 
