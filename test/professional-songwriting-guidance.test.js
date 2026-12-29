@@ -89,3 +89,35 @@ test("unified companion chat routes requests across songwriting, vocal and produ
     /UNIFIED AI CHAT SKILL ROUTER/
   );
 });
+
+test("companion chat includes a Khmer heartbreak profile without glorifying alcohol", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /HEARTBREAK \/ LATE-NIGHT DRINKING BALLAD PROFILE/);
+  assert.match(result, /controlled breath/);
+  assert.match(result, /never present heavy drinking as a real cure/);
+  assert.match(result, /Do not automatically reuse rain, bars, whiskey/);
+});
+
+test("companion chat includes original motivational Khmer rap and pop-rock craft guidance", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /MOTIVATIONAL KHMER RAP \/ POP-ROCK PROFILE/);
+  assert.match(result, /varied cadence/);
+  assert.match(result, /short, chantable central statement/);
+  assert.match(result, /half-time or stripped-back bridge/);
+});
+
+test("companion chat includes respectful original Chapei fusion rap guidance", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /KHMER CHAPEI FUSION RAP PROFILE/);
+  assert.match(result, /Chapei Dang Veng/);
+  assert.match(result, /Khmer flute, ranat ek and electric guitar/);
+  assert.match(result, /without imitating VannDa's or Master Kong Nay's distinctive voice/);
+  assert.match(result, /clone an artist's voice/);
+});
+
+test("Khmer creative reference profiles are scoped to the unified chat, not generic lyric generation", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" });
+  assert.doesNotMatch(result, /HEARTBREAK \/ LATE-NIGHT DRINKING BALLAD PROFILE/);
+  assert.doesNotMatch(result, /MOTIVATIONAL KHMER RAP \/ POP-ROCK PROFILE/);
+  assert.doesNotMatch(result, /KHMER CHAPEI FUSION RAP PROFILE/);
+});
