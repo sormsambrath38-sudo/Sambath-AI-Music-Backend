@@ -73,3 +73,19 @@ test("companion chat receives actionable vocal direction while lyric-only genera
   const lyrics = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" });
   assert.doesNotMatch(lyrics, /VOCAL TECHNIQUE DIRECTOR/);
 });
+
+test("unified companion chat routes requests across songwriting, vocal and production skills", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /UNIFIED AI CHAT SKILL ROUTER/);
+  assert.match(result, /Songwriter for concepts, titles, stories and complete original lyrics/);
+  assert.match(result, /Vocal Director for section-by-section register, tone, onset, breath/);
+  assert.match(result, /Music Producer for genre, groove, tempo, instrumentation/);
+  assert.match(result, /Song Description Specialist/);
+  assert.match(result, /Do not expose internal skill names or routing logic/);
+  assert.match(result, /Do not force the user to select a mode/);
+  assert.match(result, /do not overwrite source fields/);
+  assert.doesNotMatch(
+    buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" }),
+    /UNIFIED AI CHAT SKILL ROUTER/
+  );
+});
