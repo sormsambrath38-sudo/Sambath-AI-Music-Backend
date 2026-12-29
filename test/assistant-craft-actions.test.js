@@ -25,7 +25,7 @@ test("creative companion supports vocal configurations without assuming a defaul
 test("creative companion preserves untouched sections during targeted revisions", () => {
   assert.match(server, /change only that target, preserve all untouched sections and wording/);
   assert.match(server, /preserve all unaffected material verbatim/);
-  assert.match(server, /ask one short question if the requested edit is ambiguous/);
+  assert.match(server, /ask one concise question when an important creative choice is unclear/);
 });
 
 test("lyrics and Song Description use clean formatting and original song identity", () => {
