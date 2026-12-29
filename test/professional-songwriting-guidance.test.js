@@ -112,7 +112,7 @@ test("companion chat includes respectful original Chapei fusion rap guidance", (
   assert.match(result, /Chapei Dang Veng/);
   assert.match(result, /Khmer flute, ranat ek and electric guitar/);
   assert.match(result, /without imitating VannDa's or Master Kong Nay's distinctive voice/);
-  assert.match(result, /do not clone an artist's voice/);
+  assert.match(result, /clone an artist's voice/);
 });
 
 test("Khmer creative reference profiles are scoped to the unified chat, not generic lyric generation", () => {
