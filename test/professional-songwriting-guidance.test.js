@@ -53,3 +53,23 @@ test("other languages get cautious language-specific guidance rather than invent
   assert.match(result, /LANGUAGE-SPECIFIC CRAFT/);
   assert.match(result, /avoid inventing rules/);
 });
+
+
+test("vocal direction provides actionable section-level technique choices and safety", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "vocal_direction" });
+  assert.match(result, /VOCAL TECHNIQUE DIRECTOR/);
+  assert.match(result, /chest voice, head voice, mix or light falsetto/);
+  assert.match(result, /breath plan/);
+  assert.match(result, /articulation and diction/);
+  assert.match(result, /TECHNIQUE SAFETY AND REALISM/);
+  assert.match(result, /Never tell a singer to force a high note/);
+  assert.match(result, /comfortable alternative/);
+});
+
+test("companion chat receives actionable vocal direction while lyric-only generation stays focused", () => {
+  const chat = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(chat, /VOCAL TECHNIQUE DIRECTOR/);
+  assert.match(chat, /exact section or lyric-line anchors/);
+  const lyrics = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" });
+  assert.doesNotMatch(lyrics, /VOCAL TECHNIQUE DIRECTOR/);
+});
