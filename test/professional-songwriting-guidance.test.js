@@ -21,7 +21,7 @@ test("Mandarin guidance checks lexical tones, tone sandhi and melody intelligibi
 
 test("Cantonese has distinct tone-melody guidance", () => {
   const result = buildProfessionalSongwritingGuidance({ language: "Cantonese" });
-  assert.match(result, /tone-melody correspondence/);
+  assert.match(result, /lexical-tone and melody correspondence/);
   assert.match(result, /Do not use Mandarin grammar/);
 });
 
