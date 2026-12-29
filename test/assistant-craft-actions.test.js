@@ -19,13 +19,13 @@ test("assistant remains authenticated and rejects actions outside the allow-list
 test("creative companion supports vocal configurations without assuming a default", () => {
   assert.match(server, /male solo, female solo, male\/female duet/);
   assert.match(server, /call-and-response/);
-  assert.match(server, /never assume a vocal gender or arrangement when unspecified/);
+  assert.match(server, /never assume a vocal gender or arrangement when unspecified/i);
 });
 
 test("creative companion preserves untouched sections during targeted revisions", () => {
   assert.match(server, /change only that target, preserve all untouched sections and wording/);
   assert.match(server, /preserve all unaffected material verbatim/);
-  assert.match(server, /ask one concise question when an important creative choice is unclear/);
+  assert.match(server, /ask one short question if the requested edit is ambiguous or conflicts with a stated constraint/i);
 });
 
 test("lyrics and Song Description use clean formatting and original song identity", () => {
