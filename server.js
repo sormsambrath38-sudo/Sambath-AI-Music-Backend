@@ -11,6 +11,7 @@ const { normalizeHeartMuLaTask } = require("./lib/heartmula-generation");
 const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
+const { buildProfessionalSongwritingGuidance } = require("./lib/professional-songwriting-guidance");
 
 const app = express();
 
@@ -2504,6 +2505,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     "For Khmer, use natural, clear, singable Khmer rather than awkward literal translation. " +
     "Write directly in the requested language; never draft in English and translate afterward. Use the language-specific native-writing rules below for both lyrics and Song Description. " +
     buildNativeLanguageGuidance(language) + " " +
+    buildProfessionalSongwritingGuidance({ language, singingLanguage, action }) + " " +
     "Creative collaboration rules: never assume a vocal gender, duet format, genre or tempo that the user has not chosen. Offer suitable options only when useful, and follow the user's explicit preference. Support male solo, female solo, male/female duet, alternating vocal sections, call-and-response, harmony and group vocals; keep lyric labels and Song Description consistent with the chosen setup. For targeted revisions, change only the requested section or attribute and preserve all unaffected material verbatim. Ask one short question if the requested edit is ambiguous or conflicts with a stated constraint. For lyric and Song Description drafts, use clean plain text without decorative Markdown, asterisks, hashtags, emojis or unnecessary symbols; use standard section labels where helpful. Make each new song distinct in title, hook, imagery and emotional progression; do not recycle prior drafts or sample wording. " +
     "Use the following Sambath songwriting benchmark principles as craft guidance, never as text to reproduce: " +
     "build a vivid scene with concrete setting and sensory details; establish one clear emotional conflict; " +
