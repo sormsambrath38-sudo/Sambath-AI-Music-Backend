@@ -91,3 +91,10 @@ test("AI assistant supports bounded multi-turn creative chat without trusting cl
   assert.ok(server.includes('Latest user message:\\n" + message'));
   assert.ok(server.includes('Current song workspace context (may be empty):'));
 });
+
+
+test("releases reservation only for explicit token rate-limit 429 responses", () => {
+  assert.ok(server.includes('(response.status === 429 && providerError.code === "rate_limit_exceeded")'));
+  assert.ok(server.includes("if (definitiveRejection && !reservationSettled)"));
+  assert.ok(server.includes("budget reservation retained for reconciliation"));
+});
