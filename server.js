@@ -2555,12 +2555,21 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
         code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined,
         param: typeof providerError.param === "string" ? providerError.param.slice(0, 80) : undefined
       });
-      // A validation rejection (HTTP 400) is definitive: no completion was created.
-      // Release only this reservation; keep ambiguous failures held for reconciliation.
-      if (response.status === 400 && !reservationSettled) {
+      // HTTP 400 validation rejections and an explicit provider token rate-limit
+      // rejection (HTTP 429 + rate_limit_exceeded) do not create a completion.
+      // Release only these definitive rejections; keep all other failures held
+      // because provider processing/billing may be ambiguous.
+      const definitiveRejection =
+        response.status === 400 ||
+        (response.status === 429 && providerError.code === "rate_limit_exceeded");
+      if (definitiveRejection && !reservationSettled) {
         try {
           await releaseAssistantBudget(supabase, reservation);
           reservationSettled = true;
+          console.info("[AI ASSISTANT] Reservation released after definitive provider rejection.", {
+            status: response.status,
+            code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined
+          });
         } catch (releaseError) {
           console.error("[AI ASSISTANT] Rejected-request reservation release failed:", releaseError?.cause?.code || releaseError?.code || "UNKNOWN");
         }
