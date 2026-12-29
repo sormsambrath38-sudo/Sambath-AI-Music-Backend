@@ -1,0 +1,91 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { buildProfessionalSongwritingGuidance } = require("../lib/professional-songwriting-guidance");
+
+test("English guidance prioritizes natural spoken stress, meter and singability", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "English", action: "generate_lyrics" });
+  assert.match(result, /natural spoken English syntax/);
+  assert.match(result, /lexical stress/);
+  assert.match(result, /consonant clusters/);
+  assert.match(result, /Do not invert word order/);
+});
+
+test("Mandarin guidance checks lexical tones, tone sandhi and melody intelligibility", () => {
+  const result = buildProfessionalSongwritingGuidance({ singingLanguage: "Mandarin Chinese", action: "generate_lyrics" });
+  assert.match(result, /idiomatic contemporary Mandarin/);
+  assert.match(result, /lexical tones and tone sandhi/);
+  assert.match(result, /melodic movement/);
+});
+
+test("Cantonese has distinct tone-melody guidance", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Cantonese" });
+  assert.match(result, /lexical-tone and melody correspondence/);
+  assert.match(result, /Do not use Mandarin grammar/);
+});
+
+test("Khmer guidance avoids forced rhyme and generic cultural imagery", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer" });
+  assert.match(result, /contemporary Cambodian Khmer/);
+  assert.match(result, /Do not force rhyme/);
+  assert.match(result, /Do not assume rain, alcohol/);
+});
+
+test("natural vocal direction is added only to relevant creative actions", () => {
+  const vocal = buildProfessionalSongwritingGuidance({ language: "English", action: "vocal_direction" });
+  assert.match(vocal, /NATURAL HUMAN VOCAL DIRECTION/);
+  assert.match(vocal, /speech-connected phrasing/);
+  assert.match(vocal, /safe, comfortable delivery/);
+  const lyrics = buildProfessionalSongwritingGuidance({ language: "English", action: "generate_lyrics" });
+  assert.doesNotMatch(lyrics, /NATURAL HUMAN VOCAL DIRECTION/);
+});
+
+test("Song Description actions receive a production-ready checklist", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Chinese", action: "generate_description" });
+  assert.match(result, /SONG DESCRIPTION OUTPUT CHECKLIST/);
+  assert.match(result, /section-by-section vocal delivery/);
+  assert.match(result, /remove contradictions/);
+});
+
+test("other languages get cautious language-specific guidance rather than invented rules", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Swahili", action: "generate_lyrics" });
+  assert.match(result, /LANGUAGE-SPECIFIC CRAFT/);
+  assert.match(result, /avoid inventing rules/);
+});
+
+
+test("vocal direction provides actionable section-level technique choices and safety", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "vocal_direction" });
+  assert.match(result, /VOCAL TECHNIQUE DIRECTOR/);
+  assert.match(result, /chest voice, head voice, mix or light falsetto/);
+  assert.match(result, /breath plan/);
+  assert.match(result, /articulation and diction/);
+  assert.match(result, /TECHNIQUE SAFETY AND REALISM/);
+  assert.match(result, /Never tell a singer to force a high note/);
+  assert.match(result, /comfortable alternative/);
+});
+
+test("companion chat receives actionable vocal direction while lyric-only generation stays focused", () => {
+  const chat = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(chat, /VOCAL TECHNIQUE DIRECTOR/);
+  assert.match(chat, /exact section or lyric-line anchors/);
+  const lyrics = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" });
+  assert.doesNotMatch(lyrics, /VOCAL TECHNIQUE DIRECTOR/);
+});
+
+test("unified companion chat routes requests across songwriting, vocal and production skills", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /UNIFIED AI CHAT SKILL ROUTER/);
+  assert.match(result, /Songwriter for concepts, titles, stories and complete original lyrics/);
+  assert.match(result, /Vocal Director for section-by-section register, tone, onset, breath/);
+  assert.match(result, /Music Producer for genre, groove, tempo, instrumentation/);
+  assert.match(result, /Song Description Specialist/);
+  assert.match(result, /Do not expose internal skill names or routing logic/);
+  assert.match(result, /Do not force the user to select a mode/);
+  assert.match(result, /do not overwrite source fields/);
+  assert.doesNotMatch(
+    buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" }),
+    /UNIFIED AI CHAT SKILL ROUTER/
+  );
+});
