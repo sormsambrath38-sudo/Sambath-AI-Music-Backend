@@ -2532,13 +2532,35 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const title = assistantText(input.title, 200);
   const message = assistantText(input.message, 3000);
   const referenceMaterial = assistantText(input.reference_material, 8000);
-  const conversation = action === "companion_chat" && Array.isArray(input.conversation)
+  let conversation = action === "companion_chat" && Array.isArray(input.conversation)
     ? input.conversation.slice(-12).map(item => {
         if (!item || !["user", "assistant"].includes(item.role)) return null;
         const content = assistantText(item.content, 3000);
         return content ? { role: item.role, content } : null;
       }).filter(Boolean)
     : [];
+  const conversationId = action === "companion_chat" && input.conversation_id
+    ? normalizeConversationId(input.conversation_id)
+    : null;
+  if (action === "companion_chat" && input.conversation_id && !conversationId) {
+    return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  }
+  if (conversationId) {
+    try {
+      const { data: ownedConversation, error: ownerError } = await supabase.from("assistant_conversations")
+        .select("id").eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).maybeSingle();
+      if (ownerError) throw ownerError;
+      if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+      const { data: history, error: historyError } = await supabase.from("assistant_messages")
+        .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
+        .order("created_at", { ascending: false }).limit(12);
+      if (historyError) throw historyError;
+      conversation = (history || []).reverse().map(item => ({ role: item.role, content: item.content }));
+    } catch (historyError) {
+      console.error("[AI ASSISTANT HISTORY] Could not load chat context:", historyError.message);
+      return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
+    }
+  }
 
   if (action === "companion_chat" && !message) {
     return res.status(400).json({ ok: false, code: "AI_ASSISTANT_MESSAGE_REQUIRED", error: "Write a message for the assistant first." });
@@ -2630,13 +2652,30 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     releaseBudget: releaseAssistantBudget,
     logger: console
   });
+  if (conversationId && result.status === 200 && result.body?.ok && typeof result.body.answer === "string") {
+    const requestId = crypto.randomUUID();
+    try {
+      const { error: saveError } = await supabase.from("assistant_messages").insert([
+        { conversation_id: conversationId, user_id: req.user.id, role: "user", content: message, request_id: requestId },
+        { conversation_id: conversationId, user_id: req.user.id, role: "assistant", content: result.body.answer, request_id: requestId }
+      ]);
+      if (saveError) throw saveError;
+      await supabase.from("assistant_conversations").update({ updated_at: new Date().toISOString() })
+        .eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null);
+      result.body.conversation_id = conversationId;
+      result.body.history_saved = true;
+    } catch (historySaveError) {
+      console.error("[AI ASSISTANT HISTORY] Could not save completed exchange:", historySaveError.message);
+      result.body.history_saved = false;
+    }
+  }
   return res.status(result.status).json(result.body);
 });
 
 
  
 // ==========================================
-// ADMIN AI ASSISTANT USAGE & PILOT BUDGET
+ // ADMIN AI ASSISTANT USAGE & PILOT BUDGET
 // ==========================================
 app.get("/api/v1/admin/finance/assistant-usage", requireAuth, requireAdmin, async (req, res) => {
   try {
