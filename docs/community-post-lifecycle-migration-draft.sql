@@ -1,0 +1,66 @@
+-- SAMBATH AI MUSIC — Community Post Lifecycle migration review draft
+-- STATUS: REVIEW ONLY / NON-EXECUTABLE
+-- DO NOT APPLY, COPY INTO supabase/migrations, or run against any database.
+-- This file is intentionally comments-only. It contains no executable SQL.
+--
+-- Audit basis (read-only inspection, 2026-12-24):
+--   * public.community_posts already has nullable deleted_at timestamptz.
+--   * public.community_comments already has nullable deleted_at timestamptz.
+--   * community_posts has existing active-feed index:
+--       (created_at DESC) WHERE deleted_at IS NULL
+--   * community_posts has existing active-owner index:
+--       (user_id, created_at DESC) WHERE deleted_at IS NULL
+--   * community_posts has media metadata constraint requiring private
+--     music-audio bucket paths under community/ and valid MIME/size.
+--   * community_comments has active-post indexes filtered by deleted_at IS NULL.
+--   * No user-defined triggers were returned for the inspected community tables.
+--   * Foreign-key dependents include community_comments, community_post_likes,
+--     and community_reports. Permanent purge must explicitly review their
+--     retention/cascade behavior before any hard-delete is designed.
+--
+-- FINDING:
+-- A new deleted_at column is NOT required. A schema migration may not be
+-- necessary for the first Recently Deleted/Restore capability if the existing
+-- column and indexes satisfy the query workload. The immediate blocker is
+-- application/storage lifecycle behavior: the current DELETE route attempts
+-- to remove media immediately after soft-delete.
+--
+-- PROPOSED INDEX (NOT APPROVED; validate with EXPLAIN on synthetic data first):
+-- A dedicated owner/deleted timestamp index may help the Recently Deleted
+-- listing and expiry worker. Do not add it until query plans and production
+-- table size justify the write/storage cost.
+--
+--   -- CREATE INDEX CONCURRENTLY IF NOT EXISTS
+--   --   community_posts_deleted_owner_idx
+--   -- ON public.community_posts (user_id, deleted_at DESC)
+--   -- WHERE deleted_at IS NOT NULL;
+--
+-- MIGRATION DECISION:
+--   1. Do not add deleted_at to community_posts or community_comments again.
+--   2. Do not reuse user_song_library.archived_at for community post archive.
+--   3. Do not add archived_at, pinned_at, comments_enabled, or saved-post
+--      relations until product semantics and authorization rules are approved.
+--   4. Do not create a purge cron/job or delete Storage objects in this draft.
+--   5. Keep music-audio private; retain media objects during the 30-day window.
+--   6. Restore must be owner-only, use deleted_at and database UTC time,
+--      preserve prior visibility, and issue a fresh signed URL after checking
+--      object existence and authorization.
+--   7. Purge design must be idempotent, bounded, retry-safe, and account for
+--      comments, likes, reports, and Storage failures before hard deletion.
+--
+-- REQUIRED REVIEW BEFORE ANY EXECUTABLE MIGRATION:
+--   * Confirm the exact inclusive/exclusive 30-day expiry boundary.
+--   * Confirm whether comments/replies and likes are retained, hidden, or
+--     purged with a deleted post; preserve reports/moderation evidence as
+--     required by policy.
+--   * Confirm the backend-service-role access model and explicit owner checks.
+--   * Review all relevant grants, RLS state, SECURITY DEFINER functions,
+--     and effective access paths; no client policy is inferred here.
+--   * Verify indexes with EXPLAIN (ANALYZE, BUFFERS) on a disposable project.
+--   * Test restore-vs-purge concurrency and Storage deletion retries.
+--   * Obtain separate explicit authorization before implementation,
+--     migration execution, scheduler activation, merge, or deployment.
+--
+-- NON-ACTIONS:
+-- No SQL was executed from this file. No schema, row, policy, grant, function,
+-- trigger, bucket, object, scheduler, API, or frontend code was changed.
