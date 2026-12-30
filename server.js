@@ -12,6 +12,7 @@ const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
 const { buildProfessionalSongwritingGuidance } = require("./lib/professional-songwriting-guidance");
+const { executeAssistantProviderRequest } = require("./lib/assistant-provider-execution");
 
 const app = express();
 
@@ -2349,6 +2350,93 @@ app.put("/api/v1/music/jobs/:id/artwork",
 );
 
 // ==========================================
+// PRIVATE AI ASSISTANT CONVERSATION HISTORY
+const {
+  normalizeConversationTitle,
+  normalizeConversationId,
+  normalizeMessagePageSize
+} = require("./lib/assistant-conversation");
+
+app.get("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const { data, error } = await supabase.from("assistant_conversations").select("id,title,created_at,updated_at,archived_at").eq("user_id", req.user.id).is("archived_at", null).order("updated_at", { ascending: false }).limit(limit);
+    if (error) throw error;
+    return res.json({ ok: true, conversations: data || [] });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] List failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
+  }
+});
+
+app.post("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
+  const title = normalizeConversationTitle(req.body?.title || "New conversation");
+  if (!title) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_TITLE_INVALID", error: "Conversation title must be 1–120 characters." });
+  try {
+    const { data, error } = await supabase.from("assistant_conversations").insert({ user_id: req.user.id, title }).select("id,title,created_at,updated_at").single();
+    if (error) throw error;
+    return res.status(201).json({ ok: true, conversation: data });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Create failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not create a conversation." });
+  }
+});
+
+app.get("/api/v1/assistant/conversations/:conversationId/messages", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  const limit = normalizeMessagePageSize(req.query.limit, 50);
+  const before = typeof req.query.before === "string" ? req.query.before : null;
+  try {
+    const { data: conversation, error: conversationError } = await supabase.from("assistant_conversations").select("id,title,created_at,updated_at").eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).maybeSingle();
+    if (conversationError) throw conversationError;
+    if (!conversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    let query = supabase.from("assistant_messages").select("id,role,content,created_at").eq("conversation_id", conversationId).eq("user_id", req.user.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
+    if (before) {
+      const parsed = new Date(before);
+      if (!Number.isFinite(parsed.getTime())) return res.status(400).json({ ok: false, code: "ASSISTANT_MESSAGE_CURSOR_INVALID", error: "Invalid message cursor." });
+      query = query.lt("created_at", parsed.toISOString());
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return res.json({ ok: true, conversation, messages: (data || []).reverse(), has_more: (data || []).length === limit });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Messages failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not load conversation messages." });
+  }
+});
+
+app.patch("/api/v1/assistant/conversations/:conversationId", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  const title = normalizeConversationTitle(req.body?.title);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  if (!title) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_TITLE_INVALID", error: "Conversation title must be 1–120 characters." });
+  try {
+    const { data, error } = await supabase.from("assistant_conversations").update({ title, updated_at: new Date().toISOString() }).eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).select("id,title,created_at,updated_at").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    return res.json({ ok: true, conversation: data });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Rename failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not update conversation." });
+  }
+});
+
+app.delete("/api/v1/assistant/conversations/:conversationId", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  try {
+    const now = new Date().toISOString();
+    const { data, error } = await supabase.from("assistant_conversations").update({ archived_at: now, updated_at: now }).eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).select("id").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    return res.json({ ok: true, archived: true });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Archive failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not archive conversation." });
+  }
+});
+
 // AUTHENTICATED SAMBATH AI WRITING ASSISTANT
 // Uses an optional OpenAI-compatible provider. No provider is called until
 // the owner configures the URL, model and API key in the backend environment.
@@ -2444,13 +2532,35 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const title = assistantText(input.title, 200);
   const message = assistantText(input.message, 3000);
   const referenceMaterial = assistantText(input.reference_material, 8000);
-  const conversation = action === "companion_chat" && Array.isArray(input.conversation)
+  let conversation = action === "companion_chat" && Array.isArray(input.conversation)
     ? input.conversation.slice(-12).map(item => {
         if (!item || !["user", "assistant"].includes(item.role)) return null;
         const content = assistantText(item.content, 3000);
         return content ? { role: item.role, content } : null;
       }).filter(Boolean)
     : [];
+  const conversationId = action === "companion_chat" && input.conversation_id
+    ? normalizeConversationId(input.conversation_id)
+    : null;
+  if (action === "companion_chat" && input.conversation_id && !conversationId) {
+    return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  }
+  if (conversationId) {
+    try {
+      const { data: ownedConversation, error: ownerError } = await supabase.from("assistant_conversations")
+        .select("id").eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).maybeSingle();
+      if (ownerError) throw ownerError;
+      if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+      const { data: history, error: historyError } = await supabase.from("assistant_messages")
+        .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(12);
+      if (historyError) throw historyError;
+      conversation = (history || []).reverse().map(item => ({ role: item.role, content: item.content }));
+    } catch (historyError) {
+      console.error("[AI ASSISTANT HISTORY] Could not load chat context:", historyError.message);
+      return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
+    }
+  }
 
   if (action === "companion_chat" && !message) {
     return res.status(400).json({ ok: false, code: "AI_ASSISTANT_MESSAGE_REQUIRED", error: "Write a message for the assistant first." });
@@ -2528,95 +2638,44 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     assistantMessages.push({ role: "user", content: userBrief });
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AI_ASSISTANT_TIMEOUT_MS);
-  let reservationSettled = false;
-  try {
-    const response = await fetch(AI_ASSISTANT_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + AI_ASSISTANT_API_KEY
-      },
-      body: JSON.stringify({
-        model: AI_ASSISTANT_MODEL,
-        reasoning_effort: "none",
-        max_completion_tokens: 1800,
-        messages: assistantMessages
-      }),
-      signal: controller.signal
-    });
-
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-      const providerError = payload?.error && typeof payload.error === "object" ? payload.error : {};
-      console.error("[AI ASSISTANT] Provider returned HTTP", response.status, {
-        type: typeof providerError.type === "string" ? providerError.type.slice(0, 80) : undefined,
-        code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined,
-        param: typeof providerError.param === "string" ? providerError.param.slice(0, 80) : undefined
-      });
-      // A validation rejection (HTTP 400) is definitive: no completion was created.
-      // Release only this reservation; keep ambiguous failures held for reconciliation.
-      if (response.status === 400 && !reservationSettled) {
-        try {
-          await releaseAssistantBudget(supabase, reservation);
-          reservationSettled = true;
-        } catch (releaseError) {
-          console.error("[AI ASSISTANT] Rejected-request reservation release failed:", releaseError?.cause?.code || releaseError?.code || "UNKNOWN");
-        }
-      }
-      return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR", error: "The assistant could not complete this request." });
-    }
-    const answer = extractAssistantAnswer(payload);
-    if (!answer) {
-      console.error("[AI ASSISTANT] Provider returned no usable answer.");
-      return res.status(502).json({ ok: false, code: "AI_ASSISTANT_EMPTY_RESPONSE", error: "The assistant did not return a result." });
-    }
-    const usage = payload?.usage;
-    const inputTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens);
-    const outputTokens = Number(usage?.completion_tokens ?? usage?.output_tokens);
-    if (!Number.isInteger(inputTokens) || inputTokens < 0 || !Number.isInteger(outputTokens) || outputTokens < 0) {
-      // Keep the reservation active: the provider may have charged this request,
-      // but without usage metadata we must not invent a cost or release the budget.
-      console.error("[AI ASSISTANT] Usage metadata missing; reservation retained for reconciliation.");
-      return res.json({ ok: true, answer, usage_pending: true });
-    }
-
+  const result = await executeAssistantProviderRequest({
+    providerUrl: AI_ASSISTANT_API_URL,
+    apiKey: AI_ASSISTANT_API_KEY,
+    model: AI_ASSISTANT_MODEL,
+    timeoutMs: AI_ASSISTANT_TIMEOUT_MS,
+    messages: assistantMessages,
+    action,
+    supabase,
+    reservation,
+    fetchImpl: fetch,
+    settleBudget: settleAssistantBudget,
+    releaseBudget: releaseAssistantBudget,
+    logger: console
+  });
+  if (conversationId && result.status === 200 && result.body?.ok && typeof result.body.answer === "string") {
+    const requestId = crypto.randomUUID();
     try {
-      await settleAssistantBudget(supabase, reservation, {
-        inputTokens,
-        outputTokens,
-        model: AI_ASSISTANT_MODEL,
-        action
-      });
-      reservationSettled = true;
-    } catch (settlementError) {
-      // Do not release: the provider completed work and the cost is not yet reconciled.
-      console.error("[AI ASSISTANT] Usage settlement failed; reservation retained.");
-      return res.json({ ok: true, answer, usage_pending: true });
+      const { error: saveError } = await supabase.from("assistant_messages").insert([
+        { conversation_id: conversationId, user_id: req.user.id, role: "user", content: message, request_id: requestId },
+        { conversation_id: conversationId, user_id: req.user.id, role: "assistant", content: result.body.answer, request_id: requestId }
+      ]);
+      if (saveError) throw saveError;
+      await supabase.from("assistant_conversations").update({ updated_at: new Date().toISOString() })
+        .eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null);
+      result.body.conversation_id = conversationId;
+      result.body.history_saved = true;
+    } catch (historySaveError) {
+      console.error("[AI ASSISTANT HISTORY] Could not save completed exchange:", historySaveError.message);
+      result.body.history_saved = false;
     }
-    return res.json({ ok: true, answer, usage_recorded: true });
-  } catch (error) {
-    // A network failure or timeout is ambiguous: the provider may have accepted
-    // and billed the request before the connection failed. Retain the reservation
-    // for admin reconciliation rather than releasing budget that may already be spent.
-    const timedOut = error?.name === "AbortError";
-    console.error("[AI ASSISTANT] Request outcome unknown; budget reservation retained for reconciliation:", timedOut ? "timeout" : (error?.message || "unknown error"));
-    return res.status(timedOut ? 504 : 502).json({
-      ok: false,
-      code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN",
-      usage_pending: true,
-      error: timedOut ? "The assistant request timed out; its usage is being held for reconciliation." : "The assistant request outcome is uncertain; its usage is being held for reconciliation."
-    });
-  } finally {
-    clearTimeout(timeout);
   }
+  return res.status(result.status).json(result.body);
 });
 
 
  
 // ==========================================
-// ADMIN AI ASSISTANT USAGE & PILOT BUDGET
+ // ADMIN AI ASSISTANT USAGE & PILOT BUDGET
 // ==========================================
 app.get("/api/v1/admin/finance/assistant-usage", requireAuth, requireAdmin, async (req, res) => {
   try {

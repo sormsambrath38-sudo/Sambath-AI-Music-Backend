@@ -36,6 +36,19 @@ If any required setting is missing, the endpoint returns a clear `503` status wi
 No paid provider or model is selected by this change. The owner must choose and configure a provider, and review its pricing and data-handling terms, before enabling the assistant.
 
 
+## Private AI Assistant conversation history
+
+The authenticated history API is introduced behind the backend service role and requires the migration `supabase/migrations/20261230100000_assistant_conversation_persistence.sql`. It creates owner-linked conversation and message tables with RLS enabled and no direct client policies. Every API query is additionally scoped to the authenticated user's ID.
+
+- `GET /api/v1/assistant/conversations` — list active conversations.
+- `POST /api/v1/assistant/conversations` — create a conversation.
+- `GET /api/v1/assistant/conversations/:conversationId/messages` — read a bounded message page.
+- `PATCH /api/v1/assistant/conversations/:conversationId` — rename a conversation.
+- `DELETE /api/v1/assistant/conversations/:conversationId` — archive a conversation (messages remain retained).
+- `POST /api/v1/assistant` with `action: "companion_chat"` and an owned `conversation_id` loads the latest persisted messages and saves the completed user/assistant exchange. Existing clients without `conversation_id` continue to use their in-memory conversation payload.
+
+The migration is source-controlled only; it has not been applied to the production Supabase project. The frontend must pass and retain the returned `conversation_id` to use persistent history.
+
 ## Admin Finance and private Admin AI Finance Assistant
 
 - `GET /api/v1/admin/finance?period=30d` — owner/admin-only recorded finance report.
