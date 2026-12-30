@@ -121,3 +121,36 @@ test("Khmer creative reference profiles are scoped to the unified chat, not gene
   assert.doesNotMatch(result, /MOTIVATIONAL KHMER RAP \/ POP-ROCK PROFILE/);
   assert.doesNotMatch(result, /KHMER CHAPEI FUSION RAP PROFILE/);
 });
+
+test("creative actions discover a unique song identity and signature listener moment", () => {
+  for (const action of ["generate_lyrics", "companion_chat", "song_blueprint", "generate_description"]) {
+    const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action });
+    assert.match(result, /distinct artistic work with its own emotional fingerprint/);
+    assert.match(result, /DISCOVER THE SONG'S SIGNATURE MOMENT/);
+    assert.match(result, /chorus must always be the most memorable section/);
+  }
+});
+
+test("adaptive structure explicitly avoids forcing identical section templates", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "companion_chat" });
+  assert.match(result, /ADAPTIVE STRUCTURE/);
+  assert.match(result, /Do not force a pre-chorus or bridge/);
+  assert.match(result, /same line counts/);
+  assert.match(result, /ANTI-TEMPLATE AND ANTI-REPETITION/);
+  assert.match(result, /same crescendo-to-belting arc/);
+});
+
+test("Song Description adapts vocal and production directions without inventing exact musical facts", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_description" });
+  assert.match(result, /ADAPTIVE SONG DESCRIPTION/);
+  assert.match(result, /never invent precise musical facts as if verified/);
+  assert.match(result, /SECTION-SPECIFIC VOCAL AND ARRANGEMENT MAP/);
+  assert.match(result, /CREATIVE SELF-REVIEW BEFORE RESPONDING/);
+});
+
+test("lyrics generation receives anti-template guidance without forcing a production prompt", () => {
+  const result = buildProfessionalSongwritingGuidance({ language: "Khmer", action: "generate_lyrics" });
+  assert.match(result, /LYRIC CRAFT AND LISTENER CONNECTION/);
+  assert.match(result, /hook is not generic/);
+  assert.doesNotMatch(result, /SONG DESCRIPTION OUTPUT CHECKLIST/);
+});

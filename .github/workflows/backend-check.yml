@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feature/**
       - feature/membership-api-mainline-safe-2026-12-21
   pull_request:
     branches:
