@@ -2553,7 +2553,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
       const { data: history, error: historyError } = await supabase.from("assistant_messages")
         .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
-        .order("created_at", { ascending: false }).limit(12);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(12);
       if (historyError) throw historyError;
       conversation = (history || []).reverse().map(item => ({ role: item.role, content: item.content }));
     } catch (historyError) {
