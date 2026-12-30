@@ -94,3 +94,58 @@ test("does not expose provider response details to the client", async () => {
   assert.equal(JSON.stringify(result.body).includes("private provider detail"), false);
   assert.equal(JSON.stringify(result.body).includes("secret_internal_code"), false);
 });
+
+test("does not treat null token usage as zero-cost usage", async () => {
+  const { options, calls } = setup({
+    fetchImpl: async () => response(200, {
+      choices: [{ message: { content: "Answer with malformed usage" } }],
+      usage: { prompt_tokens: null, completion_tokens: 5 }
+    })
+  });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.usage_pending, true);
+  assert.equal(calls.settle, 0);
+  assert.equal(calls.release, 0);
+});
+
+test("retains reservation when provider succeeds without usable answer", async () => {
+  const { options, calls } = setup({
+    fetchImpl: async () => response(200, { choices: [{ message: { content: "   " } }], usage: { prompt_tokens: 10, completion_tokens: 5 } })
+  });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, "AI_ASSISTANT_EMPTY_RESPONSE");
+  assert.equal(calls.settle, 0);
+  assert.equal(calls.release, 0);
+});
+
+test("retains reservation when network outcome is unknown", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => { throw new Error("connection reset"); } });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, "AI_ASSISTANT_OUTCOME_UNKNOWN");
+  assert.equal(result.body.usage_pending, true);
+  assert.equal(calls.settle, 0);
+  assert.equal(calls.release, 0);
+});
+
+test("sends the configured model, bounded completion size, and chat messages", async () => {
+  let request;
+  const { options } = setup({
+    fetchImpl: async (url, init) => {
+      request = { url, init, body: JSON.parse(init.body) };
+      return response(200, {
+        choices: [{ message: { content: "A helpful answer" } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 }
+      });
+    }
+  });
+  await executeAssistantProviderRequest(options);
+  assert.equal(request.url, options.providerUrl);
+  assert.equal(request.init.method, "POST");
+  assert.equal(request.init.headers.Authorization, "Bearer test-key");
+  assert.equal(request.body.model, "test-model");
+  assert.equal(request.body.max_completion_tokens, 1800);
+  assert.deepEqual(request.body.messages, options.messages);
+});
