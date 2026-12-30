@@ -2660,10 +2660,19 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
         { conversation_id: conversationId, user_id: req.user.id, role: "assistant", content: result.body.answer, request_id: requestId }
       ]);
       if (saveError) throw saveError;
-      await supabase.from("assistant_conversations").update({ updated_at: new Date().toISOString() })
-        .eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null);
+      // The two message rows are the source of truth for history persistence.
+      // A separate updated_at refresh is best-effort and must not turn a
+      // successfully saved exchange into a false "history not saved" result.
       result.body.conversation_id = conversationId;
       result.body.history_saved = true;
+      try {
+        const { error: touchError } = await supabase.from("assistant_conversations")
+          .update({ updated_at: new Date().toISOString() })
+          .eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null);
+        if (touchError) throw touchError;
+      } catch (touchError) {
+        console.warn("[AI ASSISTANT HISTORY] Messages saved, but conversation timestamp refresh failed:", touchError.message);
+      }
     } catch (historySaveError) {
       console.error("[AI ASSISTANT HISTORY] Could not save completed exchange:", historySaveError.message);
       result.body.history_saved = false;
