@@ -31,3 +31,12 @@ test('subscription tables are protected by RLS and own-user read policies', () =
   assert.ok(migration.includes('users read own subscriptions'));
   assert.ok(migration.includes('auth.uid() = user_id'));
 });
+
+
+test('membership plans reports missing columns as a migration prerequisite, not a generic server error', () => {
+  const start = server.indexOf('app.get("/api/v1/membership/plans", requireAuth');
+  const end = server.indexOf('// Authenticated read-only catalog', start);
+  const route = server.slice(start, end);
+  assert.ok(route.includes('error.code==="42703"'));
+  assert.ok(route.includes('MEMBERSHIP_MIGRATION_REQUIRED'));
+});

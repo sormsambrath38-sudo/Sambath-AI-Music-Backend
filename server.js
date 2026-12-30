@@ -2,6 +2,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { createClient } = require("@supabase/supabase-js");
+const { createPayWayRouter } = require("./lib/aba-payway-routes");
 const { buildAcceptedTelemetry, buildTerminalTelemetry } = require("./lib/generation-telemetry");
 const { getMusicProviderReadiness } = require("./lib/music-provider-registry");
 const { createHeartMuLaClient } = require("./lib/heartmula-client");
@@ -452,6 +453,9 @@ function requireAdmin(req, res, next) {
   recordAdminSecurityEvent(req, "admin_access_granted", "granted");
   next();
 }
+// ABA PayWay Sandbox credit top-up routes. Production is disabled in lib/aba-payway.js.
+app.use("/api/v1/payments/aba", createPayWayRouter({ express, supabase, requireAuth }));
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
@@ -516,8 +520,8 @@ app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
       .select("id,code,display_name,billing_interval,amount,currency,generation_credits_per_cycle,download_credits_per_cycle,song_doctor_credits_per_cycle,plan_features")
       .eq("is_active",true).order("amount",{ascending:true});
     if(error) {
-      if(error.code==="42P01" || /does not exist/i.test(error.message||""))
-        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet."});
+      if(error.code==="42P01" || error.code==="42703" || /does not exist/i.test(error.message||""))
+        return res.status(503).json({ok:false,code:"MEMBERSHIP_MIGRATION_REQUIRED",error:"Membership plans are not configured yet. Apply the reviewed membership schema migration first."});
       throw error;
     }
     return res.json({ok:true,plans:data||[],note:"Plan prices and allowances are owner-configured; no plans are activated by default."});
@@ -526,6 +530,103 @@ app.get("/api/v1/membership/plans", requireAuth, async(req,res)=>{
     return res.status(500).json({ok:false,error:"Could not load membership plans."});
   }
 });
+
+// Authenticated read-only catalog. Checkout is enabled only when every required
+// Sandbox credential and mobile return setting is present; no production mode.
+app.get("/api/v1/credit-packages", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("credit_packages")
+      .select("id,code,display_name,description,credits,amount,currency,sort_order")
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true })
+      .order("amount", { ascending: true });
+    if (error) {
+      if (error.code === "42P01" || /does not exist/i.test(error.message || "")) {
+        return res.status(503).json({ ok: false, code: "CREDIT_PACKAGES_MIGRATION_REQUIRED", error: "Credit packages are not configured yet." });
+      }
+      throw error;
+    }
+    let sandboxCredentialsReady = false;
+    try {
+      const { readSandboxConfig } = require("./lib/aba-payway");
+      sandboxCredentialsReady = readSandboxConfig(process.env).configured;
+    } catch (_) {
+      sandboxCredentialsReady = false;
+    }
+    const callbackUrl = String(process.env.ABA_PAYWAY_CALLBACK_URL || "").trim();
+    const androidScheme = String(process.env.ABA_PAYWAY_ANDROID_SCHEME || "").trim();
+    const iosScheme = String(process.env.ABA_PAYWAY_IOS_SCHEME || "").trim();
+    const checkoutEnabled = sandboxCredentialsReady &&
+      /^https:\/\//i.test(callbackUrl) &&
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(androidScheme) &&
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(iosScheme);
+    return res.json({
+      ok: true,
+      packages: data || [],
+      checkout_enabled: checkoutEnabled,
+      checkout_environment: "sandbox"
+    });
+  } catch (error) {
+    console.error("[CREDIT PACKAGES]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load credit packages." });
+  }
+});
+
+// Owner-only catalog management. This does not create a payment or grant credits.
+app.get("/api/v1/admin/credit-packages", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("credit_packages")
+      .select("id,code,display_name,description,credits,amount,currency,is_active,sort_order,created_at,updated_at")
+      .order("sort_order", { ascending: true })
+      .order("amount", { ascending: true });
+    if (error) throw error;
+    return res.json({ ok: true, packages: data || [] });
+  } catch (error) {
+    console.error("[ADMIN CREDIT PACKAGES]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not load the credit package catalog." });
+  }
+});
+
+app.post("/api/v1/admin/credit-packages", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const code = typeof body.code === "string" ? body.code.trim().toLowerCase() : "";
+    const displayName = typeof body.display_name === "string" ? body.display_name.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : null;
+    const credits = Number(body.credits);
+    const amount = Number(body.amount);
+    const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "USD";
+    const sortOrder = body.sort_order === undefined ? 100 : Number(body.sort_order);
+    const isActive = body.is_active === true;
+
+    if (!/^[a-z0-9][a-z0-9_-]{1,63}$/.test(code) ||
+        displayName.length < 2 || displayName.length > 80 ||
+        (description && description.length > 500) ||
+        !Number.isSafeInteger(credits) || credits < 1 || credits > 1000000 ||
+        !Number.isFinite(amount) || amount <= 0 || amount > 1000000 ||
+        !["USD", "KHR"].includes(currency) ||
+        !Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
+      return res.status(400).json({ ok: false, error: "Invalid package details. Check code, name, credits, amount, currency and sort order." });
+    }
+
+    const payload = {
+      code, display_name: displayName, description, credits,
+      amount: Number(amount.toFixed(2)), currency, sort_order: sortOrder,
+      is_active: isActive, updated_at: new Date().toISOString(),
+      created_by: req.user.id
+    };
+    const { data, error } = await supabase.from("credit_packages")
+      .upsert(payload, { onConflict: "code" })
+      .select("id,code,display_name,description,credits,amount,currency,is_active,sort_order,created_at,updated_at")
+      .single();
+    if (error) throw error;
+    return res.status(200).json({ ok: true, package: data, checkout_enabled: false, credits_granted: false });
+  } catch (error) {
+    console.error("[ADMIN CREDIT PACKAGE SAVE]", error.message);
+    return res.status(500).json({ ok: false, error: "Could not save the credit package." });
+  }
+});
+
 
 
 // Admin Dashboard Overview API
