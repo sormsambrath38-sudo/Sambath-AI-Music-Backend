@@ -36,7 +36,7 @@ test("AI assistant validates user content, rate limits, and times out safely", (
 
 test("AI assistant uses GPT-6-compatible Chat Completions parameters", () => {
   assert.ok(providerExecution.includes('reasoning_effort: "none"'));
-  assert.ok(providerExecution.includes("max_completion_tokens: 1800"));
+  assert.ok(providerExecution.includes("max_completion_tokens: 900"));
   assert.ok(!server.includes("temperature: 0.65"));
   assert.ok(!server.includes("max_tokens: 1800"));
 });
