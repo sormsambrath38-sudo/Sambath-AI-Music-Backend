@@ -48,16 +48,23 @@ test("releases reservation on definitive provider HTTP 400", async () => {
   assert.equal(calls.settle, 0);
 });
 
-for (const status of [429, 500]) {
-  test("retains reservation on ambiguous provider HTTP " + status, async () => {
-    const { options, calls } = setup({ fetchImpl: async () => response(status, { error: { code: "provider_error" } }) });
-    const result = await executeAssistantProviderRequest(options);
-    assert.equal(result.status, 502);
-    assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
-    assert.equal(calls.release, 0);
-    assert.equal(calls.settle, 0);
-  });
-}
+test("releases reservation and returns a clear rate-limit response on provider HTTP 429", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 429);
+  assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_RATE_LIMIT");
+  assert.equal(calls.release, 1);
+  assert.equal(calls.settle, 0);
+});
+
+test("retains reservation on ambiguous provider HTTP 500", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(500, { error: { code: "provider_error" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
+  assert.equal(calls.release, 0);
+  assert.equal(calls.settle, 0);
+});
 
 test("retains reservation when provider usage metadata is missing", async () => {
   const { options, calls } = setup({ fetchImpl: async () => response(200, { choices: [{ message: { content: "Answer without usage" } }] }) });
