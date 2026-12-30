@@ -12,6 +12,7 @@ const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
 const { buildProfessionalSongwritingGuidance } = require("./lib/professional-songwriting-guidance");
+const { executeAssistantProviderRequest } = require("./lib/assistant-provider-execution");
 
 const app = express();
 
@@ -2528,89 +2529,21 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
     assistantMessages.push({ role: "user", content: userBrief });
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AI_ASSISTANT_TIMEOUT_MS);
-  let reservationSettled = false;
-  try {
-    const response = await fetch(AI_ASSISTANT_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + AI_ASSISTANT_API_KEY
-      },
-      body: JSON.stringify({
-        model: AI_ASSISTANT_MODEL,
-        reasoning_effort: "none",
-        max_completion_tokens: 1800,
-        messages: assistantMessages
-      }),
-      signal: controller.signal
-    });
-
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-      const providerError = payload?.error && typeof payload.error === "object" ? payload.error : {};
-      console.error("[AI ASSISTANT] Provider returned HTTP", response.status, {
-        type: typeof providerError.type === "string" ? providerError.type.slice(0, 80) : undefined,
-        code: typeof providerError.code === "string" ? providerError.code.slice(0, 80) : undefined,
-        param: typeof providerError.param === "string" ? providerError.param.slice(0, 80) : undefined
-      });
-      // A validation rejection (HTTP 400) is definitive: no completion was created.
-      // Release only this reservation; keep ambiguous failures held for reconciliation.
-      if (response.status === 400 && !reservationSettled) {
-        try {
-          await releaseAssistantBudget(supabase, reservation);
-          reservationSettled = true;
-        } catch (releaseError) {
-          console.error("[AI ASSISTANT] Rejected-request reservation release failed:", releaseError?.cause?.code || releaseError?.code || "UNKNOWN");
-        }
-      }
-      return res.status(502).json({ ok: false, code: "AI_ASSISTANT_PROVIDER_ERROR", error: "The assistant could not complete this request." });
-    }
-    const answer = extractAssistantAnswer(payload);
-    if (!answer) {
-      console.error("[AI ASSISTANT] Provider returned no usable answer.");
-      return res.status(502).json({ ok: false, code: "AI_ASSISTANT_EMPTY_RESPONSE", error: "The assistant did not return a result." });
-    }
-    const usage = payload?.usage;
-    const inputTokens = Number(usage?.prompt_tokens ?? usage?.input_tokens);
-    const outputTokens = Number(usage?.completion_tokens ?? usage?.output_tokens);
-    if (!Number.isInteger(inputTokens) || inputTokens < 0 || !Number.isInteger(outputTokens) || outputTokens < 0) {
-      // Keep the reservation active: the provider may have charged this request,
-      // but without usage metadata we must not invent a cost or release the budget.
-      console.error("[AI ASSISTANT] Usage metadata missing; reservation retained for reconciliation.");
-      return res.json({ ok: true, answer, usage_pending: true });
-    }
-
-    try {
-      await settleAssistantBudget(supabase, reservation, {
-        inputTokens,
-        outputTokens,
-        model: AI_ASSISTANT_MODEL,
-        action
-      });
-      reservationSettled = true;
-    } catch (settlementError) {
-      // Do not release: the provider completed work and the cost is not yet reconciled.
-      console.error("[AI ASSISTANT] Usage settlement failed; reservation retained.");
-      return res.json({ ok: true, answer, usage_pending: true });
-    }
-    return res.json({ ok: true, answer, usage_recorded: true });
-  } catch (error) {
-    // A network failure or timeout is ambiguous: the provider may have accepted
-    // and billed the request before the connection failed. Retain the reservation
-    // for admin reconciliation rather than releasing budget that may already be spent.
-    const timedOut = error?.name === "AbortError";
-    console.error("[AI ASSISTANT] Request outcome unknown; budget reservation retained for reconciliation:", timedOut ? "timeout" : (error?.message || "unknown error"));
-    return res.status(timedOut ? 504 : 502).json({
-      ok: false,
-      code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN",
-      usage_pending: true,
-      error: timedOut ? "The assistant request timed out; its usage is being held for reconciliation." : "The assistant request outcome is uncertain; its usage is being held for reconciliation."
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
+  const result = await executeAssistantProviderRequest({
+    providerUrl: AI_ASSISTANT_API_URL,
+    apiKey: AI_ASSISTANT_API_KEY,
+    model: AI_ASSISTANT_MODEL,
+    timeoutMs: AI_ASSISTANT_TIMEOUT_MS,
+    messages: assistantMessages,
+    action,
+    supabase,
+    reservation,
+    fetchImpl: fetch,
+    settleBudget: settleAssistantBudget,
+    releaseBudget: releaseAssistantBudget,
+    logger: console
+  });
+  return res.status(result.status).json(result.body);
 });
 
 
