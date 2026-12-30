@@ -35,4 +35,5 @@ test("history migration enforces owner references, valid roles, bounded content 
   assert.ok(migration.includes("assistant_messages_request_role_unique"));
   assert.ok(migration.includes("foreign key (conversation_id, user_id)"));
   assert.ok(migration.includes("references public.assistant_conversations(id, user_id)"));
+  assert.ok(migration.includes("created_at timestamptz not null default clock_timestamp()"));
 });
