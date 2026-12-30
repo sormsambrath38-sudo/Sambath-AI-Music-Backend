@@ -48,16 +48,24 @@ test("releases reservation on definitive provider HTTP 400", async () => {
   assert.equal(calls.settle, 0);
 });
 
-for (const status of [429, 500]) {
-  test("retains reservation on ambiguous provider HTTP " + status, async () => {
-    const { options, calls } = setup({ fetchImpl: async () => response(status, { error: { code: "provider_error" } }) });
-    const result = await executeAssistantProviderRequest(options);
-    assert.equal(result.status, 502);
-    assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
-    assert.equal(calls.release, 0);
-    assert.equal(calls.settle, 0);
-  });
-}
+test("releases reservation and returns a retryable rate-limit error on provider HTTP 429", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 429);
+  assert.equal(result.body.code, "AI_ASSISTANT_RATE_LIMITED");
+  assert.match(result.body.error, /token rate limit/i);
+  assert.equal(calls.release, 1);
+  assert.equal(calls.settle, 0);
+});
+
+test("retains reservation on ambiguous provider HTTP 500", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(500, { error: { code: "provider_error" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
+  assert.equal(calls.release, 0);
+  assert.equal(calls.settle, 0);
+});
 
 test("retains reservation when provider usage metadata is missing", async () => {
   const { options, calls } = setup({ fetchImpl: async () => response(200, { choices: [{ message: { content: "Answer without usage" } }] }) });
@@ -146,6 +154,6 @@ test("sends the configured model, bounded completion size, and chat messages", a
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer test-key");
   assert.equal(request.body.model, "test-model");
-  assert.equal(request.body.max_completion_tokens, 1800);
+  assert.equal(request.body.max_completion_tokens, 900);
   assert.deepEqual(request.body.messages, options.messages);
 });
