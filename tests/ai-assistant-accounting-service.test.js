@@ -72,3 +72,47 @@ test("does not silently accept missing or invalid price configuration", () => {
   assert.throws(() => assistantCostRates({}), /not configured/);
   assert.throws(() => pilotBudgetConfig({ AI_ASSISTANT_BUDGET_LIMIT_USD: "5", AI_ASSISTANT_MAX_RESERVATION_USD: "9" }), /invalid/);
 });
+
+test("preserves duplicate reservation metadata returned by the atomic RPC", async () => {
+  const result = await reserveAssistantBudget(mockClient(async (name, args) => {
+    assert.equal(name, "reserve_ai_assistant_budget");
+    assert.equal(args.p_operation_id, "22222222-2222-4222-8222-222222222222");
+    return { data: { allowed: true, duplicate: true, status: "reserved" }, error: null };
+  }), { userId: "11111111-1111-4111-8111-111111111111", operationId: "22222222-2222-4222-8222-222222222222" }, env);
+  assert.equal(result.duplicate, true);
+});
+
+test("surfaces reservation RPC errors without pretending budget was reserved", async () => {
+  await assert.rejects(
+    reserveAssistantBudget(mockClient(async () => ({ data: null, error: { code: "08006" } })),
+      { userId: "11111111-1111-4111-8111-111111111111" }, env),
+    /Unable to reserve AI assistant pilot budget/
+  );
+});
+
+test("surfaces settlement RPC errors for reconciliation", async () => {
+  await assert.rejects(
+    settleAssistantBudget(mockClient(async () => ({ data: null, error: { code: "08006" } })),
+      { operationId: "22222222-2222-4222-8222-222222222222" },
+      { inputTokens: 10, outputTokens: 5, model: "gpt-6-luna", action: "companion_chat" }, env),
+    /Unable to settle AI assistant usage/
+  );
+});
+
+test("surfaces release RPC errors instead of reporting a successful release", async () => {
+  await assert.rejects(
+    releaseAssistantBudget(mockClient(async () => ({ data: null, error: { code: "08006" } })),
+      { operationId: "22222222-2222-4222-8222-222222222222" }),
+    /Unable to release AI assistant budget reservation/
+  );
+});
+
+test("passes through duplicate settlement response from the idempotent RPC", async () => {
+  const result = await settleAssistantBudget(mockClient(async (name, args) => {
+    assert.equal(name, "settle_ai_assistant_budget");
+    assert.equal(args.p_operation_id, "22222222-2222-4222-8222-222222222222");
+    return { data: { settled: true, duplicate: true, actual_cost_usd: 0.00105 }, error: null };
+  }), { operationId: "22222222-2222-4222-8222-222222222222" },
+  { inputTokens: 3000, outputTokens: 1500, model: "gpt-6-luna", action: "lyrics_guide" }, env);
+  assert.equal(result.settlement.duplicate, true);
+});
