@@ -2350,6 +2350,93 @@ app.put("/api/v1/music/jobs/:id/artwork",
 );
 
 // ==========================================
+// PRIVATE AI ASSISTANT CONVERSATION HISTORY
+const {
+  normalizeConversationTitle,
+  normalizeConversationId,
+  normalizeMessagePageSize
+} = require("./lib/assistant-conversation");
+
+app.get("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const { data, error } = await supabase.from("assistant_conversations").select("id,title,created_at,updated_at,archived_at").eq("user_id", req.user.id).is("archived_at", null).order("updated_at", { ascending: false }).limit(limit);
+    if (error) throw error;
+    return res.json({ ok: true, conversations: data || [] });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] List failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
+  }
+});
+
+app.post("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
+  const title = normalizeConversationTitle(req.body?.title || "New conversation");
+  if (!title) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_TITLE_INVALID", error: "Conversation title must be 1–120 characters." });
+  try {
+    const { data, error } = await supabase.from("assistant_conversations").insert({ user_id: req.user.id, title }).select("id,title,created_at,updated_at").single();
+    if (error) throw error;
+    return res.status(201).json({ ok: true, conversation: data });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Create failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not create a conversation." });
+  }
+});
+
+app.get("/api/v1/assistant/conversations/:conversationId/messages", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  const limit = normalizeMessagePageSize(req.query.limit, 50);
+  const before = typeof req.query.before === "string" ? req.query.before : null;
+  try {
+    const { data: conversation, error: conversationError } = await supabase.from("assistant_conversations").select("id,title,created_at,updated_at").eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).maybeSingle();
+    if (conversationError) throw conversationError;
+    if (!conversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    let query = supabase.from("assistant_messages").select("id,role,content,created_at").eq("conversation_id", conversationId).eq("user_id", req.user.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
+    if (before) {
+      const parsed = new Date(before);
+      if (!Number.isFinite(parsed.getTime())) return res.status(400).json({ ok: false, code: "ASSISTANT_MESSAGE_CURSOR_INVALID", error: "Invalid message cursor." });
+      query = query.lt("created_at", parsed.toISOString());
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return res.json({ ok: true, conversation, messages: (data || []).reverse(), has_more: (data || []).length === limit });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Messages failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not load conversation messages." });
+  }
+});
+
+app.patch("/api/v1/assistant/conversations/:conversationId", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  const title = normalizeConversationTitle(req.body?.title);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  if (!title) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_TITLE_INVALID", error: "Conversation title must be 1–120 characters." });
+  try {
+    const { data, error } = await supabase.from("assistant_conversations").update({ title, updated_at: new Date().toISOString() }).eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).select("id,title,created_at,updated_at").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    return res.json({ ok: true, conversation: data });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Rename failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not update conversation." });
+  }
+});
+
+app.delete("/api/v1/assistant/conversations/:conversationId", requireAuth, async (req, res) => {
+  const conversationId = normalizeConversationId(req.params.conversationId);
+  if (!conversationId) return res.status(400).json({ ok: false, code: "ASSISTANT_CONVERSATION_ID_INVALID", error: "Invalid conversation ID." });
+  try {
+    const now = new Date().toISOString();
+    const { data, error } = await supabase.from("assistant_conversations").update({ archived_at: now, updated_at: now }).eq("id", conversationId).eq("user_id", req.user.id).is("archived_at", null).select("id").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
+    return res.json({ ok: true, archived: true });
+  } catch (error) {
+    console.error("[AI ASSISTANT HISTORY] Archive failed:", error.message);
+    return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Could not archive conversation." });
+  }
+});
+
 // AUTHENTICATED SAMBATH AI WRITING ASSISTANT
 // Uses an optional OpenAI-compatible provider. No provider is called until
 // the owner configures the URL, model and API key in the backend environment.
