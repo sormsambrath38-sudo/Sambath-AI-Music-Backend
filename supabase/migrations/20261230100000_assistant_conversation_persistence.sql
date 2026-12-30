@@ -22,7 +22,7 @@ create table if not exists public.assistant_messages (
   role text not null check (role in ('user', 'assistant')),
   content text not null check (char_length(content) between 1 and 20000),
   request_id uuid,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default clock_timestamp(),
   constraint assistant_messages_request_role_unique unique (conversation_id, request_id, role),
   constraint assistant_messages_conversation_owner_fk
     foreign key (conversation_id, user_id)
