@@ -30,7 +30,7 @@ test("AI assistant validates user content, rate limits, and times out safely", (
   assert.ok(providerExecution.includes("new AbortController()"));
   assert.ok(providerExecution.includes("controller.abort()"));
   assert.ok(providerExecution.includes('code: timedOut ? "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED" : "AI_ASSISTANT_OUTCOME_UNKNOWN"'));
-  assert.ok(server.includes("budget reservation retained for reconciliation"));
+  assert.ok(providerExecution.includes("budget reservation retained for reconciliation"));
   assert.ok(server.includes("usage_pending: true"));
 });
 
@@ -45,7 +45,7 @@ test("AI assistant logs safe provider error metadata without exposing details to
   assert.ok(providerExecution.includes('providerError.type.slice(0, 80)'));
   assert.ok(providerExecution.includes('providerError.code.slice(0, 80)'));
   assert.ok(providerExecution.includes('providerError.param.slice(0, 80)'));
-  assert.ok(server.includes('code: "AI_ASSISTANT_PROVIDER_ERROR"'));
+  assert.ok(providerExecution.includes('code: "AI_ASSISTANT_PROVIDER_ERROR"'));
   assert.ok(providerExecution.includes("response.status === 400"));
   assert.ok(providerExecution.includes("releaseBudget(supabase, reservation)"));
   assert.ok(server.includes("Never claim that audio was generated, saved, published or changed."));
