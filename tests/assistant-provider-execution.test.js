@@ -1,0 +1,96 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { executeAssistantProviderRequest } = require("../lib/assistant-provider-execution");
+
+function response(status, payload) {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+}
+function setup(overrides = {}) {
+  const calls = { settle: 0, release: 0 };
+  const options = {
+    providerUrl: "https://provider.example/v1/chat/completions",
+    apiKey: "test-key",
+    model: "test-model",
+    timeoutMs: 1000,
+    messages: [{ role: "user", content: "Test" }],
+    action: "companion_chat",
+    supabase: {},
+    reservation: { operationId: "test-operation" },
+    fetchImpl: async () => response(200, {
+      choices: [{ message: { content: "A helpful answer" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 }
+    }),
+    settleBudget: async () => { calls.settle += 1; },
+    releaseBudget: async () => { calls.release += 1; },
+    logger: { error() {} },
+    ...overrides
+  };
+  return { options, calls };
+}
+
+test("records successful provider usage exactly once", async () => {
+  const { options, calls } = setup();
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.usage_recorded, true);
+  assert.equal(calls.settle, 1);
+  assert.equal(calls.release, 0);
+});
+
+test("releases reservation on definitive provider HTTP 400", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(400, { error: { code: "invalid_request" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
+  assert.equal(calls.release, 1);
+  assert.equal(calls.settle, 0);
+});
+
+for (const status of [429, 500]) {
+  test("retains reservation on ambiguous provider HTTP " + status, async () => {
+    const { options, calls } = setup({ fetchImpl: async () => response(status, { error: { code: "provider_error" } }) });
+    const result = await executeAssistantProviderRequest(options);
+    assert.equal(result.status, 502);
+    assert.equal(result.body.code, "AI_ASSISTANT_PROVIDER_ERROR");
+    assert.equal(calls.release, 0);
+    assert.equal(calls.settle, 0);
+  });
+}
+
+test("retains reservation when provider usage metadata is missing", async () => {
+  const { options, calls } = setup({ fetchImpl: async () => response(200, { choices: [{ message: { content: "Answer without usage" } }] }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.usage_pending, true);
+  assert.equal(calls.settle, 0);
+  assert.equal(calls.release, 0);
+});
+
+test("retains reservation when settlement fails", async () => {
+  const { options, calls } = setup({ settleBudget: async () => { calls.settle += 1; throw new Error("db unavailable"); } });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.usage_pending, true);
+  assert.equal(calls.settle, 1);
+  assert.equal(calls.release, 0);
+});
+
+test("retains reservation after provider timeout", async () => {
+  const timeout = new Error("aborted");
+  timeout.name = "AbortError";
+  const { options, calls } = setup({ fetchImpl: async () => { throw timeout; } });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 504);
+  assert.equal(result.body.code, "AI_ASSISTANT_TIMEOUT_RECONCILIATION_REQUIRED");
+  assert.equal(calls.settle, 0);
+  assert.equal(calls.release, 0);
+});
+
+test("does not expose provider response details to the client", async () => {
+  const { options } = setup({ fetchImpl: async () => response(500, { error: { message: "private provider detail", code: "secret_internal_code" } }) });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(JSON.stringify(result.body).includes("private provider detail"), false);
+  assert.equal(JSON.stringify(result.body).includes("secret_internal_code"), false);
+});
