@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   canonicalGenerationInput,
+  normalizeSongDescription,
   generationFingerprint,
   idempotencyKey,
   normalizeHeartMuLaAcceptance,
@@ -36,6 +37,20 @@ test("canonicalizes generation inputs and produces stable fingerprints", () => {
   assert.equal(generationFingerprint(valid).length, 64);
 });
 
+test("preserves HeartMuLa descriptions within the adapter limit without truncation", () => {
+  const description="a".repeat(2000);
+  assert.equal(normalizeSongDescription(description),description);
+  assert.equal(canonicalGenerationInput({...valid,song_description:description}).song_description,description);
+});
+test("rejects over-limit HeartMuLa descriptions instead of silently truncating them", () => {
+  const description="a".repeat(2001);
+  assert.throws(()=>normalizeSongDescription(description),error=>error.code==="HEARTMULA_DESCRIPTION_TOO_LONG"&&/2,000/.test(error.message));
+  assert.throws(()=>canonicalGenerationInput({...valid,song_description:description}),error=>error.code==="HEARTMULA_DESCRIPTION_TOO_LONG");
+});
+test("preserves Khmer Song Description text at the adapter boundary", () => {
+  const description="ភ្លៀង".repeat(300);
+  assert.equal(normalizeSongDescription(description),description);
+});
 test("requires UUID idempotency keys because the persisted request schema is UUID", () => {
   assert.equal(idempotencyKey("123e4567-e89b-42d3-a456-426614174000"), "123e4567-e89b-42d3-a456-426614174000");
   assert.throws(() => idempotencyKey("sambath-random-key"), /must be a UUID/);
