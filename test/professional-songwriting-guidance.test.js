@@ -154,3 +154,24 @@ test("lyrics generation receives anti-template guidance without forcing a produc
   assert.match(result, /hook is not generic/);
   assert.doesNotMatch(result, /SONG DESCRIPTION OUTPUT CHECKLIST/);
 });
+
+
+test("Simple and Professional response modes have distinct, explicit output behavior", () => {
+  const { buildAssistantResponseDetailGuidance } = require("../lib/professional-songwriting-guidance");
+  const simple = buildAssistantResponseDetailGuidance("simple");
+  const professional = buildAssistantResponseDetailGuidance("professional");
+  assert.match(simple, /RESPONSE DETAIL: SIMPLE MODE/);
+  assert.match(simple, /everyday language/);
+  assert.match(simple, /Never reduce the quality, originality, singability or emotional depth/);
+  assert.match(professional, /RESPONSE DETAIL: PROFESSIONAL MODE/);
+  assert.match(professional, /section-by-section vocal delivery and technique/);
+  assert.match(professional, /signature moment/);
+  assert.match(professional, /Separate confirmed facts from creative proposals/);
+  assert.notEqual(simple, professional);
+});
+
+test("unknown response detail safely defaults to Simple Mode", () => {
+  const { buildAssistantResponseDetailGuidance } = require("../lib/professional-songwriting-guidance");
+  assert.match(buildAssistantResponseDetailGuidance("unknown"), /RESPONSE DETAIL: SIMPLE MODE/);
+  assert.match(buildAssistantResponseDetailGuidance(undefined), /RESPONSE DETAIL: SIMPLE MODE/);
+});
