@@ -2627,7 +2627,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
         "Use benchmark-derived craft: build a vivid scene with concrete setting and sensory details, establish one emotional conflict, and build toward a memorable chorus. Check syllable flow, breath points and natural language.",
         "Do not reuse distinctive phrases, lines, titles, metaphors, scene sequences or chorus wording from reference songs. Create new imagery and wording from the user's own story.",
         "Keep Story Emotion separate from Desired Music Feeling. For written reviews, never claim to hear pronunciation, pitch, melody or audio performance; never claim to hear pronunciation, pitch, melody or audio performance that was not supplied. Do not claim to have changed the Create form or edited an existing MP3.",
-        "For Song Description, align mood, vocal delivery, melody, instrumentation, tempo and arrangement with the story emotional arc."
+        "For Song Description, align mood, vocal delivery, melody, instrumentation, tempo and arrangement with the story emotional arc.",
         "Task: " + instruction
       ].join(" ")
     : "You are Sambath AI Music, a careful multilingual songwriting assistant. " +
