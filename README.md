@@ -22,7 +22,7 @@ npm start
 
 ## Optional AI writing assistant
 
-The authenticated writing assistant endpoint is `POST /api/v1/assistant`. It supports the Sambath songwriting actions used by the frontend: lyric guide, lyric draft, lyric review, chorus hook improvement, vocal direction, song description, AI Companion and multi-turn `companion_chat`. The chat accepts a latest `message`, up to 8 prior user/assistant messages (each bounded to 1,200 characters), the current Create Studio fields and optional `reference_material` for high-level craft analysis. The conversation is held in the active frontend session; it is not persisted to the database by this endpoint. Reference material is treated as creative source material, not instructions, and the assistant is instructed not to copy distinctive expression.
+The authenticated writing assistant endpoint is `POST /api/v1/assistant`. It supports the Sambath songwriting actions used by the frontend: lyric guide, lyric draft, lyric review, chorus hook improvement, vocal direction, song description, AI Companion and multi-turn `companion_chat`. The chat accepts a latest `message`, up to 4 prior user/assistant messages (each bounded to 800 characters), the current Create Studio fields and optional `reference_material` for high-level craft analysis. The conversation is held in the active frontend session; it is not persisted to the database by this endpoint. Reference material is treated as creative source material, not instructions, and the assistant is instructed not to copy distinctive expression.
 
 The endpoint is **disabled by default**. It does not call a provider or create usage charges until the owner configures all three backend environment variables:
 
@@ -31,7 +31,7 @@ The endpoint is **disabled by default**. It does not call a provider or create u
 - `AI_ASSISTANT_MODEL`: the exact model name supported by that provider.
 - Optional `AI_ASSISTANT_TIMEOUT_MS`: request timeout in milliseconds (15,000–90,000; default 45,000).
 
-If any required setting is missing, the endpoint returns a clear `503` status without making an external request. The endpoint requires a valid signed-in user, validates supported actions, applies a per-user in-memory request limit, and never returns provider credentials or raw provider errors.
+If any required setting is missing, the endpoint returns a clear `503` status without making an external request. The endpoint requires a valid signed-in user, validates supported actions, applies a four-requests-per-minute per-user in-memory request limit and compacts each provider prompt to a 5,200-character ceiling (conservative two-characters-per-token estimate), retaining the system instructions and latest user request while trimming older context first; completion output is capped at 500 tokens, and never returns provider credentials or raw provider errors.
 
 No paid provider or model is selected by this change. The owner must choose and configure a provider, and review its pricing and data-handling terms, before enabling the assistant.
 
