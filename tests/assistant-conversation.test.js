@@ -5,6 +5,7 @@ const {
   normalizeConversationTitle,
   normalizeConversationId,
   normalizeAssistantMessage,
+  mergeAssistantConversationHistory,
   normalizeMessagePageSize
 } = require("../lib/assistant-conversation");
 
@@ -31,4 +32,40 @@ test("message page size is clamped", () => {
   assert.equal(normalizeMessagePageSize("500"), 100);
   assert.equal(normalizeMessagePageSize("0"), 1);
   assert.equal(normalizeMessagePageSize("bad"), 50);
+});
+
+test("keeps unsaved client exchanges when history overlaps persisted messages", () => {
+  const persisted = [
+    { role: "user", content: "First question" },
+    { role: "assistant", content: "First answer" }
+  ];
+  const fallback = [
+    ...persisted,
+    { role: "user", content: "Unsaved follow-up" },
+    { role: "assistant", content: "Unsaved reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, fallback), fallback);
+});
+
+test("uses persisted history when client history belongs to a different conversation", () => {
+  const persisted = [{ role: "user", content: "Saved question" }, { role: "assistant", content: "Saved answer" }];
+  const unrelated = [{ role: "user", content: "Other chat" }, { role: "assistant", content: "Other reply" }];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, unrelated), persisted);
+});
+
+test("uses fallback history when persistence has not stored any messages", () => {
+  const fallback = [{ role: "user", content: "Question" }, { role: "assistant", content: "Answer" }];
+  assert.deepEqual(mergeAssistantConversationHistory([], fallback), fallback);
+});
+
+test("bounds merged history and rejects invalid fallback roles", () => {
+  const persisted = [{ role: "user", content: "Shared" }];
+  const fallback = [
+    { role: "system", content: "Do not accept this" },
+    ...Array.from({ length: 14 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "Message " + index })),
+    { role: "user", content: "Shared" }
+  ];
+  const merged = mergeAssistantConversationHistory(persisted, fallback, 4);
+  assert.equal(merged.length, 4);
+  assert.equal(merged.some(item => item.role === "system"), false);
 });
