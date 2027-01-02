@@ -177,8 +177,8 @@ test("sends the configured model, bounded completion size, and chat messages", a
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer test-key");
   assert.equal(request.body.model, "test-model");
-  assert.equal(request.body.max_completion_tokens, 600);
-  assert.deepEqual(request.body.messages, options.messages);
+  assert.equal(request.body.max_completion_tokens, 500);
+  assert.deepEqual(request.body.messages, compactAssistantMessages(options.messages));
 });
 
 test("bounds prompt characters while preserving the latest user request", () => {
