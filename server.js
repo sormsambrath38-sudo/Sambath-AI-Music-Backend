@@ -2354,7 +2354,8 @@ app.put("/api/v1/music/jobs/:id/artwork",
 const {
   normalizeConversationTitle,
   normalizeConversationId,
-  normalizeMessagePageSize
+  normalizeMessagePageSize,
+  mergeAssistantConversationHistory
 } = require("./lib/assistant-conversation");
 
 app.get("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
@@ -2554,9 +2555,12 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
       const { data: history, error: historyError } = await supabase.from("assistant_messages")
         .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
-        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(4);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(12);
       if (historyError) throw historyError;
-      conversation = (history || []).reverse().map(item => ({ role: item.role, content: assistantText(item.content, 1200) })).filter(item => item.content);
+      const persistedConversation = (history || []).reverse()
+        .map(item => ({ role: item.role, content: assistantText(item.content, 1200) }))
+        .filter(item => item.content);
+      conversation = mergeAssistantConversationHistory(persistedConversation, conversation, 12);
     } catch (historyError) {
       console.error("[AI ASSISTANT HISTORY] Could not load chat context:", historyError.message);
       return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
