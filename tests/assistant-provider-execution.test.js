@@ -204,8 +204,8 @@ test("preserves opening identity rules and closing specialist craft instructions
     { role: "user", content: "Please create the song description." }
   ]);
   assert.ok(bounded[0].content.length <= 3600);
-  assert.match(bounded[0].content, /^CORE IDENTITY AND SAFETY\\./);
+  assert.ok(bounded[0].content.startsWith("CORE IDENTITY AND SAFETY."));
   assert.match(bounded[0].content, /FINAL TASK: write an original Khmer song description/);
-  assert.match(bounded[0].content, /vocal phrasing, breath points, emotional dynamics and melody direction\\./);
+  assert.ok(bounded[0].content.includes("vocal phrasing, breath points, emotional dynamics and melody direction."));
   assert.match(bounded[0].content, /middle guidance compacted/);
 });
