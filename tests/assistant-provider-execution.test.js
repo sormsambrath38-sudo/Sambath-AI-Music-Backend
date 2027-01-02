@@ -195,3 +195,17 @@ test("bounds prompt characters while preserving the latest user request", () => 
   assert.match(bounded.at(-1).content, /LATEST REQUEST/);
   assert.ok(bounded.length <= 3);
 });
+
+test("preserves opening identity rules and closing specialist craft instructions when compacting a long system prompt", () => {
+  const systemPrompt = "CORE IDENTITY AND SAFETY. " + "middle guidance ".repeat(500) +
+    "FINAL TASK: write an original Khmer song description with section-by-section vocal phrasing, breath points, emotional dynamics and melody direction.";
+  const bounded = compactAssistantMessages([
+    { role: "system", content: systemPrompt },
+    { role: "user", content: "Please create the song description." }
+  ]);
+  assert.ok(bounded[0].content.length <= 3600);
+  assert.ok(bounded[0].content.startsWith("CORE IDENTITY AND SAFETY."));
+  assert.match(bounded[0].content, /FINAL TASK: write an original Khmer song description/);
+  assert.ok(bounded[0].content.includes("vocal phrasing, breath points, emotional dynamics and melody direction."));
+  assert.match(bounded[0].content, /middle guidance compacted/);
+});
