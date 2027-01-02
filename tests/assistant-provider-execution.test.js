@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { executeAssistantProviderRequest } = require("../lib/assistant-provider-execution");
+const { compactAssistantMessages, executeAssistantProviderRequest } = require("../lib/assistant-provider-execution");
 
 function response(status, payload, headers = {}) {
   return { ok: status >= 200 && status < 300, status, json: async () => payload, headers: { get: name => headers[String(name).toLowerCase()] ?? null } };
@@ -177,6 +177,21 @@ test("sends the configured model, bounded completion size, and chat messages", a
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer test-key");
   assert.equal(request.body.model, "test-model");
-  assert.equal(request.body.max_completion_tokens, 600);
-  assert.deepEqual(request.body.messages, options.messages);
+  assert.equal(request.body.max_completion_tokens, 500);
+  assert.deepEqual(request.body.messages, compactAssistantMessages(options.messages));
+});
+
+test("bounds prompt characters while preserving the latest user request", () => {
+  const messages = [
+    { role: "system", content: "S".repeat(5000) },
+    { role: "user", content: "old context ".repeat(300) },
+    { role: "assistant", content: "old answer ".repeat(300) },
+    { role: "user", content: "LATEST REQUEST: please improve this Khmer chorus." }
+  ];
+  const bounded = compactAssistantMessages(messages);
+  const totalChars = bounded.reduce((sum, item) => sum + item.content.length, 0);
+  assert.ok(totalChars <= 5200);
+  assert.equal(bounded[0].role, "system");
+  assert.match(bounded.at(-1).content, /LATEST REQUEST/);
+  assert.ok(bounded.length <= 3);
 });
