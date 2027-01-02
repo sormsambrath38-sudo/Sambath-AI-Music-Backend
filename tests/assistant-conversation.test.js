@@ -69,3 +69,34 @@ test("bounds merged history and rejects invalid fallback roles", () => {
   assert.equal(merged.length, 4);
   assert.equal(merged.some(item => item.role === "system"), false);
 });
+
+ 
+test("does not trust divergent client history with only one matching message", () => {
+  const persisted = [
+    { role: "user", content: "Saved question" },
+    { role: "assistant", content: "Saved answer" },
+    { role: "user", content: "Latest saved question" }
+  ];
+  const divergent = [
+    { role: "user", content: "Unrelated stale question" },
+    { role: "assistant", content: "Unrelated stale answer" },
+    { role: "user", content: "Latest saved question" },
+    { role: "assistant", content: "Invented stale reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, divergent), persisted);
+});
+
+test("accepts a contiguous persisted suffix followed by unsaved client messages", () => {
+  const persisted = [
+    { role: "user", content: "Earlier saved question" },
+    { role: "assistant", content: "Earlier saved answer" },
+    { role: "user", content: "Recent saved question" },
+    { role: "assistant", content: "Recent saved answer" }
+  ];
+  const fallback = [
+    ...persisted.slice(-2),
+    { role: "user", content: "Unsaved follow-up" },
+    { role: "assistant", content: "Unsaved reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, fallback), fallback);
+});
