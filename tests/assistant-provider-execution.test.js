@@ -193,5 +193,23 @@ test("bounds prompt characters while preserving the latest user request", () => 
   assert.ok(totalChars <= 5200);
   assert.equal(bounded[0].role, "system");
   assert.match(bounded.at(-1).content, /LATEST REQUEST/);
-  assert.ok(bounded.length <= 3);
+  assert.ok(bounded.length <= 6);
+});
+
+
+test("preserves up to four recent prior chat messages in chronological order", () => {
+  const messages = [
+    { role: "system", content: "System instructions" },
+    { role: "user", content: "First user message" },
+    { role: "assistant", content: "First assistant reply" },
+    { role: "user", content: "Second user message" },
+    { role: "assistant", content: "Second assistant reply" },
+    { role: "user", content: "Latest user request" }
+  ];
+  const bounded = compactAssistantMessages(messages);
+  assert.deepEqual(bounded.map(item => item.role), ["system", "user", "assistant", "user", "assistant", "user"]);
+  assert.deepEqual(bounded.slice(1).map(item => item.content), [
+    "First user message", "First assistant reply", "Second user message", "Second assistant reply", "Latest user request"
+  ]);
+  assert.ok(bounded.reduce((sum, item) => sum + item.content.length, 0) <= 5200);
 });
