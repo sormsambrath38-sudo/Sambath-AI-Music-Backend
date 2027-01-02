@@ -4,8 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { executeAssistantProviderRequest } = require("../lib/assistant-provider-execution");
 
-function response(status, payload) {
-  return { ok: status >= 200 && status < 300, status, json: async () => payload };
+function response(status, payload, headers = {}) {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload, headers: { get: name => headers[String(name).toLowerCase()] ?? null } };
 }
 function setup(overrides = {}) {
   const calls = { settle: 0, release: 0 };
@@ -48,12 +48,35 @@ test("releases reservation on definitive provider HTTP 400", async () => {
   assert.equal(calls.settle, 0);
 });
 
-test("releases reservation and returns a retryable rate-limit error on provider HTTP 429", async () => {
-  const { options, calls } = setup({ fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded" } }) });
+test("releases reservation and returns provider retry timing on HTTP 429", async () => {
+  const logs = [];
+  const { options, calls } = setup({
+    logger: { error: (...args) => logs.push(args) },
+    fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded", message: "Rate limit reached for tokens per minute" } }, {
+      "retry-after": "7",
+      "x-ratelimit-reset-tokens": "7s",
+      "x-request-id": "req-safe-test"
+    })
+  });
   const result = await executeAssistantProviderRequest(options);
   assert.equal(result.status, 429);
   assert.equal(result.body.code, "AI_ASSISTANT_RATE_LIMITED");
+  assert.equal(result.body.retry_after_seconds, 7);
   assert.match(result.body.error, /token rate limit/i);
+  assert.equal(calls.release, 1);
+  assert.equal(calls.settle, 0);
+  assert.equal(logs[0][2].message, "Rate limit reached for tokens per minute");
+  assert.equal(logs[0][2].rateLimitResetTokens, "7s");
+  assert.equal(logs[0][2].providerRequestId, "req-safe-test");
+});
+
+test("identifies exhausted provider quota separately from token rate limiting", async () => {
+  const { options, calls } = setup({
+    fetchImpl: async () => response(429, { error: { type: "insufficient_quota", code: "insufficient_quota" } })
+  });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 503);
+  assert.equal(result.body.code, "AI_ASSISTANT_QUOTA_EXHAUSTED");
   assert.equal(calls.release, 1);
   assert.equal(calls.settle, 0);
 });
