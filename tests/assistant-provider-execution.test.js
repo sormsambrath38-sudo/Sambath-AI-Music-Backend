@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { compactAssistantMessages, executeAssistantProviderRequest } = require("../lib/assistant-provider-execution");
+const { compactAssistantMessages, executeAssistantProviderRequest, getAssistantProviderCooldownSeconds } = require("../lib/assistant-provider-execution");
 
 function response(status, payload, headers = {}) {
   return { ok: status >= 200 && status < 300, status, json: async () => payload, headers: { get: name => headers[String(name).toLowerCase()] ?? null } };
@@ -194,4 +194,18 @@ test("bounds prompt characters while preserving the latest user request", () => 
   assert.equal(bounded[0].role, "system");
   assert.match(bounded.at(-1).content, /LATEST REQUEST/);
   assert.ok(bounded.length <= 3);
+});
+
+
+test("starts a shared provider cooldown after token rate limiting", async () => {
+  const before = getAssistantProviderCooldownSeconds();
+  const { options } = setup({
+    fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded" } }, {
+      "x-ratelimit-reset-tokens": "2m15s"
+    })
+  });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 429);
+  assert.ok(getAssistantProviderCooldownSeconds() >= 134);
+  assert.ok(getAssistantProviderCooldownSeconds() > before);
 });
