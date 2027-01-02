@@ -2535,7 +2535,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const message = assistantText(input.message, 3000);
   const referenceMaterial = assistantText(input.reference_material, 8000);
   let conversation = action === "companion_chat" && Array.isArray(input.conversation)
-    ? input.conversation.slice(-4).map(item => {
+    ? input.conversation.slice(-12).map(item => {
         if (!item || !["user", "assistant"].includes(item.role)) return null;
         const content = assistantText(item.content, 800);
         return content ? { role: item.role, content } : null;
