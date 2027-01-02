@@ -59,11 +59,14 @@ test("uses fallback history when persistence has not stored any messages", () =>
 });
 
 test("bounds merged history and rejects invalid fallback roles", () => {
-  const persisted = [{ role: "user", content: "Shared" }];
+  const persisted = [
+    { role: "user", content: "Shared question" },
+    { role: "assistant", content: "Shared answer" }
+  ];
   const fallback = [
     { role: "system", content: "Do not accept this" },
-    ...Array.from({ length: 14 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "Message " + index })),
-    { role: "user", content: "Shared" }
+    ...persisted,
+    ...Array.from({ length: 14 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "Message " + index }))
   ];
   const merged = mergeAssistantConversationHistory(persisted, fallback, 4);
   assert.equal(merged.length, 4);
