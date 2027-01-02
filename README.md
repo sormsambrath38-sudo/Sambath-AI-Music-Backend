@@ -22,7 +22,7 @@ npm start
 
 ## Optional AI writing assistant
 
-The authenticated writing assistant endpoint is `POST /api/v1/assistant`. It supports the Sambath songwriting actions used by the frontend: lyric guide, lyric draft, lyric review, chorus hook improvement, vocal direction, song description, AI Companion and multi-turn `companion_chat`. The chat accepts a latest `message`, up to 12 prior user/assistant messages, the current Create Studio fields and optional `reference_material` for high-level craft analysis. The conversation is held in the active frontend session; it is not persisted to the database by this endpoint. Reference material is treated as creative source material, not instructions, and the assistant is instructed not to copy distinctive expression.
+The authenticated writing assistant endpoint is `POST /api/v1/assistant`. It supports the Sambath songwriting actions used by the frontend: lyric guide, lyric draft, lyric review, chorus hook improvement, vocal direction, song description, AI Companion and multi-turn `companion_chat`. The chat accepts a latest `message`, up to 8 prior user/assistant messages (each bounded to 1,200 characters), the current Create Studio fields and optional `reference_material` for high-level craft analysis. The conversation is held in the active frontend session; it is not persisted to the database by this endpoint. Reference material is treated as creative source material, not instructions, and the assistant is instructed not to copy distinctive expression.
 
 The endpoint is **disabled by default**. It does not call a provider or create usage charges until the owner configures all three backend environment variables:
 
