@@ -2462,7 +2462,7 @@ function assistantText(value, maxLength) {
 function assistantRateLimitAllows(userId) {
   const now = Date.now();
   const windowMs = 60000;
-  const limit = 10;
+  const limit = 4;
   const maxTrackedUsers = 10000;
   let current = assistantRequestWindows.get(userId);
 
@@ -2534,9 +2534,9 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const message = assistantText(input.message, 3000);
   const referenceMaterial = assistantText(input.reference_material, 8000);
   let conversation = action === "companion_chat" && Array.isArray(input.conversation)
-    ? input.conversation.slice(-12).map(item => {
+    ? input.conversation.slice(-4).map(item => {
         if (!item || !["user", "assistant"].includes(item.role)) return null;
-        const content = assistantText(item.content, 3000);
+        const content = assistantText(item.content, 800);
         return content ? { role: item.role, content } : null;
       }).filter(Boolean)
     : [];
@@ -2554,7 +2554,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
       const { data: history, error: historyError } = await supabase.from("assistant_messages")
         .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
-        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(8);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(4);
       if (historyError) throw historyError;
       conversation = (history || []).reverse().map(item => ({ role: item.role, content: assistantText(item.content, 1200) })).filter(item => item.content);
     } catch (historyError) {
