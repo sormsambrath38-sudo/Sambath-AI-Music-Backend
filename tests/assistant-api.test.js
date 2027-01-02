@@ -85,7 +85,7 @@ test("AI assistant supports bounded multi-turn creative chat without trusting cl
   assert.ok(server.includes('companion_chat: "Act as the user'));
   assert.ok(server.includes('const message = assistantText(input.message, 3000);'));
   assert.ok(server.includes('const referenceMaterial = assistantText(input.reference_material, 8000);'));
-  assert.ok(server.includes("input.conversation.slice(-4)"));
+  assert.ok(server.includes("input.conversation.slice(-12)"));
   assert.ok(server.includes('["user", "assistant"].includes(item.role)'));
   assert.ok(server.includes("assistantMessages.push(...conversation)"));
   assert.ok(server.includes('Latest user message:\\n" + message'));
