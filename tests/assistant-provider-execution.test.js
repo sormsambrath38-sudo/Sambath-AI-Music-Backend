@@ -209,3 +209,13 @@ test("starts a shared provider cooldown after token rate limiting", async () => 
   assert.ok(getAssistantProviderCooldownSeconds() >= 134);
   assert.ok(getAssistantProviderCooldownSeconds() > before);
 });
+
+
+test("returns the fallback cooldown when the provider omits reset headers", async () => {
+  const { options } = setup({
+    fetchImpl: async () => response(429, { error: { type: "tokens", code: "rate_limit_exceeded" } })
+  });
+  const result = await executeAssistantProviderRequest(options);
+  assert.equal(result.status, 429);
+  assert.equal(result.body.retry_after_seconds, 30);
+});
