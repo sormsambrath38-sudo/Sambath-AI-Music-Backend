@@ -5,6 +5,7 @@ const {
   normalizeConversationTitle,
   normalizeConversationId,
   normalizeAssistantMessage,
+  mergeAssistantConversationHistory,
   normalizeMessagePageSize
 } = require("../lib/assistant-conversation");
 
@@ -31,4 +32,74 @@ test("message page size is clamped", () => {
   assert.equal(normalizeMessagePageSize("500"), 100);
   assert.equal(normalizeMessagePageSize("0"), 1);
   assert.equal(normalizeMessagePageSize("bad"), 50);
+});
+
+test("keeps unsaved client exchanges when history overlaps persisted messages", () => {
+  const persisted = [
+    { role: "user", content: "First question" },
+    { role: "assistant", content: "First answer" }
+  ];
+  const fallback = [
+    ...persisted,
+    { role: "user", content: "Unsaved follow-up" },
+    { role: "assistant", content: "Unsaved reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, fallback), fallback);
+});
+
+test("uses persisted history when client history belongs to a different conversation", () => {
+  const persisted = [{ role: "user", content: "Saved question" }, { role: "assistant", content: "Saved answer" }];
+  const unrelated = [{ role: "user", content: "Other chat" }, { role: "assistant", content: "Other reply" }];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, unrelated), persisted);
+});
+
+test("uses fallback history when persistence has not stored any messages", () => {
+  const fallback = [{ role: "user", content: "Question" }, { role: "assistant", content: "Answer" }];
+  assert.deepEqual(mergeAssistantConversationHistory([], fallback), fallback);
+});
+
+test("bounds merged history and rejects invalid fallback roles", () => {
+  const persisted = [
+    { role: "user", content: "Shared question" },
+    { role: "assistant", content: "Shared answer" }
+  ];
+  const fallback = [
+    { role: "system", content: "Do not accept this" },
+    ...persisted,
+    ...Array.from({ length: 14 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "Message " + index }))
+  ];
+  const merged = mergeAssistantConversationHistory(persisted, fallback, 4);
+  assert.equal(merged.length, 4);
+  assert.equal(merged.some(item => item.role === "system"), false);
+});
+
+ 
+test("does not trust divergent client history with only one matching message", () => {
+  const persisted = [
+    { role: "user", content: "Saved question" },
+    { role: "assistant", content: "Saved answer" },
+    { role: "user", content: "Latest saved question" }
+  ];
+  const divergent = [
+    { role: "user", content: "Unrelated stale question" },
+    { role: "assistant", content: "Unrelated stale answer" },
+    { role: "user", content: "Latest saved question" },
+    { role: "assistant", content: "Invented stale reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, divergent), persisted);
+});
+
+test("accepts a contiguous persisted suffix followed by unsaved client messages", () => {
+  const persisted = [
+    { role: "user", content: "Earlier saved question" },
+    { role: "assistant", content: "Earlier saved answer" },
+    { role: "user", content: "Recent saved question" },
+    { role: "assistant", content: "Recent saved answer" }
+  ];
+  const fallback = [
+    ...persisted.slice(-2),
+    { role: "user", content: "Unsaved follow-up" },
+    { role: "assistant", content: "Unsaved reply" }
+  ];
+  assert.deepEqual(mergeAssistantConversationHistory(persisted, fallback), fallback);
 });

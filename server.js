@@ -12,7 +12,7 @@ const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
 const { buildProfessionalSongwritingGuidance, buildAssistantResponseDetailGuidance } = require("./lib/professional-songwriting-guidance");
-const { executeAssistantProviderRequest } = require("./lib/assistant-provider-execution");
+const { executeAssistantProviderRequest, getAssistantProviderCooldownSeconds } = require("./lib/assistant-provider-execution");
 
 const app = express();
 
@@ -2354,7 +2354,8 @@ app.put("/api/v1/music/jobs/:id/artwork",
 const {
   normalizeConversationTitle,
   normalizeConversationId,
-  normalizeMessagePageSize
+  normalizeMessagePageSize,
+  mergeAssistantConversationHistory
 } = require("./lib/assistant-conversation");
 
 app.get("/api/v1/assistant/conversations", requireAuth, async (req, res) => {
@@ -2534,7 +2535,7 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   const message = assistantText(input.message, 3000);
   const referenceMaterial = assistantText(input.reference_material, 8000);
   let conversation = action === "companion_chat" && Array.isArray(input.conversation)
-    ? input.conversation.slice(-4).map(item => {
+    ? input.conversation.slice(-12).map(item => {
         if (!item || !["user", "assistant"].includes(item.role)) return null;
         const content = assistantText(item.content, 800);
         return content ? { role: item.role, content } : null;
@@ -2554,9 +2555,12 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
       const { data: history, error: historyError } = await supabase.from("assistant_messages")
         .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
-        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(4);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(12);
       if (historyError) throw historyError;
-      conversation = (history || []).reverse().map(item => ({ role: item.role, content: assistantText(item.content, 1200) })).filter(item => item.content);
+      const persistedConversation = (history || []).reverse()
+        .map(item => ({ role: item.role, content: assistantText(item.content, 1200) }))
+        .filter(item => item.content);
+      conversation = mergeAssistantConversationHistory(persistedConversation, conversation, 12);
     } catch (historyError) {
       console.error("[AI ASSISTANT HISTORY] Could not load chat context:", historyError.message);
       return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
@@ -2571,6 +2575,16 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   }
   if (!assistantRateLimitAllows(req.user.id)) {
     return res.status(429).json({ ok: false, code: "AI_ASSISTANT_RATE_LIMIT", error: "Please wait a moment before trying the assistant again." });
+  }
+
+  const providerCooldownSeconds = getAssistantProviderCooldownSeconds();
+  if (providerCooldownSeconds > 0) {
+    return res.status(429).json({
+      ok: false,
+      code: "AI_ASSISTANT_RATE_LIMITED",
+      retry_after_seconds: providerCooldownSeconds,
+      error: "The AI assistant is cooling down after a provider rate limit. Please wait before trying again."
+    });
   }
 
   const userBrief = [

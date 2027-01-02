@@ -57,8 +57,8 @@ test("README documents safe, opt-in configuration and no default paid provider",
   assert.ok(readme.includes("No paid provider or model is selected by this change."));
   assert.ok(readme.includes("AI_ASSISTANT_API_KEY"));
   assert.ok(readme.includes("multi-turn `companion_chat`"));
-  assert.ok(readme.includes("up to 4 prior user/assistant messages"));
-  assert.ok(readme.includes("not persisted to the database"));
+  assert.ok(readme.includes("up to 12 prior user/assistant messages"));
+  assert.ok(readme.includes("the endpoint loads and saves persistent conversation history"));
 });
 
 test("AI assistant bounds in-memory rate-limit tracking and response text size", () => {
@@ -85,7 +85,7 @@ test("AI assistant supports bounded multi-turn creative chat without trusting cl
   assert.ok(server.includes('companion_chat: "Act as the user'));
   assert.ok(server.includes('const message = assistantText(input.message, 3000);'));
   assert.ok(server.includes('const referenceMaterial = assistantText(input.reference_material, 8000);'));
-  assert.ok(server.includes("input.conversation.slice(-4)"));
+  assert.ok(server.includes("input.conversation.slice(-12)"));
   assert.ok(server.includes('["user", "assistant"].includes(item.role)'));
   assert.ok(server.includes("assistantMessages.push(...conversation)"));
   assert.ok(server.includes('Latest user message:\\n" + message'));
