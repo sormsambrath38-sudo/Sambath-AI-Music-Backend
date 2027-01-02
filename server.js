@@ -12,7 +12,7 @@ const { validateHeartMuLaMp3 } = require("./lib/heartmula-audio");
 const { assistantCostRates, reserveAssistantBudget, settleAssistantBudget, releaseAssistantBudget } = require("./lib/ai-assistant-accounting-service");
 const { buildNativeLanguageGuidance } = require("./lib/assistant-language-guidance");
 const { buildProfessionalSongwritingGuidance, buildAssistantResponseDetailGuidance } = require("./lib/professional-songwriting-guidance");
-const { executeAssistantProviderRequest } = require("./lib/assistant-provider-execution");
+const { executeAssistantProviderRequest, getAssistantProviderCooldownSeconds } = require("./lib/assistant-provider-execution");
 
 const app = express();
 
@@ -2575,6 +2575,16 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
   }
   if (!assistantRateLimitAllows(req.user.id)) {
     return res.status(429).json({ ok: false, code: "AI_ASSISTANT_RATE_LIMIT", error: "Please wait a moment before trying the assistant again." });
+  }
+
+  const providerCooldownSeconds = getAssistantProviderCooldownSeconds();
+  if (providerCooldownSeconds > 0) {
+    return res.status(429).json({
+      ok: false,
+      code: "AI_ASSISTANT_RATE_LIMITED",
+      retry_after_seconds: providerCooldownSeconds,
+      error: "The AI assistant is cooling down after a provider rate limit. Please wait before trying again."
+    });
   }
 
   const userBrief = [
