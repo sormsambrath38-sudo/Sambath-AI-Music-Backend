@@ -2554,9 +2554,9 @@ app.post("/api/v1/assistant", requireAuth, async (req, res) => {
       if (!ownedConversation) return res.status(404).json({ ok: false, code: "ASSISTANT_CONVERSATION_NOT_FOUND", error: "Conversation not found." });
       const { data: history, error: historyError } = await supabase.from("assistant_messages")
         .select("role,content").eq("conversation_id", conversationId).eq("user_id", req.user.id)
-        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(12);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(8);
       if (historyError) throw historyError;
-      conversation = (history || []).reverse().map(item => ({ role: item.role, content: item.content }));
+      conversation = (history || []).reverse().map(item => ({ role: item.role, content: assistantText(item.content, 1200) })).filter(item => item.content);
     } catch (historyError) {
       console.error("[AI ASSISTANT HISTORY] Could not load chat context:", historyError.message);
       return res.status(503).json({ ok: false, code: "ASSISTANT_HISTORY_UNAVAILABLE", error: "Conversation history is not available yet." });
